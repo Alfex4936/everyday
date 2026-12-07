@@ -130,5 +130,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 중급 | 기존 map에 Unmarshal하면 빠진 키는 남아**\n\n```go\nm := map[string]int{\"stale\": 1}\nif err := json.Unmarshal([]byte(`{}`), &m); err != nil {\n    panic(err)\n}\nfmt.Println(m[\"stale\"]) // 예상 출력: 1\n```\n\n`encoding/json`은 nil이 아닌 map을 재사용해. 새 JSON에 있는 키는 써 주지만, 없는 키까지 지우지는 않아.\n\n응답이 상태 전체를 나타내는 스냅샷이면 새 map에 디코딩하고 성공한 뒤 교체해.\n\n[Go Unmarshal 문서](https://pkg.go.dev/encoding/json#Unmarshal)\n\n**Kubernetes · 심화 | SSA에서 빠진 필드의 운명은 소유자가 결정해**\n\nDeployment의 `spec.template.spec.hostname`을 관리하던 A가 다음 Apply에서 그 필드를 뺀다고 해보자.\n\nA가 **유일한 소유자**면 API 서버가 필드를 지워. B도 같은 값을 Apply해서 공동 소유 중이면 A의 소유권만 빠지고 값은 남아.\n\nKubernetes v1.32.1 통합 테스트가 같은 필드로 두 경우를 검증해.\n\n[단독 소유 테스트](https://github.com/kubernetes/kubernetes/blob/v1.32.1/test/integration/apiserver/apply/apply_test.go#L2110-L2210) · [공동 소유 테스트](https://github.com/kubernetes/kubernetes/blob/v1.32.1/test/integration/apiserver/apply/apply_test.go#L2211-L2313)\n\n**리뷰 체크:** 컨트롤러에서 필드를 더 이상 건드리지 않게 하려면 먼저 `managedFields`에서 그 경로의 소유자를 확인해.\n\n필드에 기본값이 있으면 지워지는 대신 기본값으로 돌아올 수 있어. Apply에서 생략하는 건 일반 merge patch에서 키를 빠뜨리는 것과 다른 동작이야."
+  },
+  {
+    "id": "20261207-2100",
+    "date": "2026-12-07",
+    "time": "21:00",
+    "title": "같은 초에 저장된 것과 아직 끝나지 않은 것",
+    "summary": "Go의 초 단위 타임스탬프와 Kubernetes Job 실패 신호를 백업 예제로 구분해 봐.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 기초 | 나중 시간인데 `Unix()`는 왜 같을까?**\n\n```go\na := time.Unix(100, 100_000_000) // 100.1초\nb := a.Add(700 * time.Millisecond) // 100.8초\nfmt.Println(b.After(a), b.Unix() == a.Unix())\n// 예상 출력: true true\n```\n\n`After`는 두 시점을 비교하지만, `Unix()`는 정수 초만 돌려줘. 둘 다 같은 초 안에 있어서 `Unix()`로 바꾸면 차이가 사라져.\n\nRedis `LASTSAVE`도 초 단위야. 같은 초에 저장이 두 번 성공해도 값이 같을 수 있어. 이 값을 백업 실행 ID나 원격 업로드 성공 증거로 쓰면 안 돼.\n\n[Go `Time.Unix`](https://pkg.go.dev/time#Time.Unix) · [Redis `LASTSAVE`](https://redis.io/docs/latest/commands/lastsave/)\n\n**Kubernetes · 중급 | Job이 실패한 순간과 Pod가 다 끝난 순간은 달라**\n\nKubernetes v1.32.1의 기본 기능 설정에서 `FailureTarget=True`는 실패 기준에 도달해 종료를 시작했다는 신호야. 그때 이전 Job의 Pod가 아직 내려가는 중일 수 있어.\n\n내장 Job 컨트롤러는 종료 중인 Pod가 남아 있으면 최종 `Failed=True`를 미뤄. 버전 고정 테스트에도 종료 중인 Pod가 있을 때 `FailureTarget`만 남는 사례가 있어.\n\n**리뷰 체크:** 실패 알림은 `FailureTarget`에서 보내도 돼. 같은 백업 경로를 쓰는 후속 Job이 이전 Job의 Pod와 겹치면 안 된다면 `Failed=True`를 기다려. 외부 저장소의 업로드나 잠금 정리는 따로 확인해야 해.\n\n[Job 컨트롤러의 종료 판단](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/controller/job/job_controller.go#L1470-L1493) · [종료 중인 Pod 테스트](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/controller/job/job_controller_test.go#L2172-L2196)"
   }
 ]
