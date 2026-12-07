@@ -13,6 +13,7 @@ let issues=[], byId=new Map(), selected=null, filter='all', restoreUntil=0, save
 const done = new Set(state.done);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cleanURL = (url) => {try{const u=new URL(url);return u.protocol==='https:'?u.href:null;}catch{return null;}};
+const icon = name => '<svg aria-hidden="true"><use href="#i-'+name+'"/></svg>';
 function inline(s){
   const parts=String(s).split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https:\/\/[^\s)]+\)|\*[^*\n]+\*)/g);
   return parts.map((p,i)=>{
@@ -38,7 +39,7 @@ function renderBody(markdown){
       if(/^\*\*[^\n]+\*\*$/.test(p))output.push('<h3>'+inline(p.slice(2,-2))+'</h3>');
       else output.push('<p>'+p.split('\n').map(inline).join('<br>')+'</p>');
     }
-    if(i+1<blocks.length){const lang=blocks[i+1]||'text',code=blocks[i+2].trimEnd();output.push('<div class="codebox"><div class="code-head"><span>'+esc(lang.toUpperCase())+'</span><button class="copy" data-action="copy">코드 복사</button></div><pre tabindex="0"><code>'+highlight(code,lang)+'</code></pre></div>');}
+    if(i+1<blocks.length){const lang=blocks[i+1]||'text',code=blocks[i+2].trimEnd();output.push('<div class="codebox"><div class="code-head"><span>'+esc(lang.toUpperCase())+'</span><button class="copy" data-action="copy" aria-label="코드 복사" title="코드 복사">'+icon('copy')+'</button></div><pre tabindex="0"><code>'+highlight(code,lang)+'</code></pre></div>');}
   }
   return output.join('');
 }
@@ -52,14 +53,20 @@ function renderList(){
   let day='', html='';
   for(const x of shown){
     if(day!==x.date){day=x.date;html+='<h3 class="group">'+esc(dayLabel(day))+'</h3>';}
-    html+='<a class="entry" href="#'+esc(x.id)+'" '+(x.id===selected?'aria-current="page"':'')+'><time datetime="'+esc(x.date+'T'+x.time+':00+09:00')+'">'+esc(x.time)+'</time><strong>'+esc(x.title)+'</strong><span class="mark" aria-label="'+(done.has(x.id)?'읽음':'안 읽음')+'">'+(done.has(x.id)?'✓':'·')+'</span></a>';
+    html+='<a class="entry" href="#'+esc(x.id)+'" '+(x.id===selected?'aria-current="page"':'')+'><time datetime="'+esc(x.date+'T'+x.time+':00+09:00')+'">'+esc(x.time)+'</time><strong>'+esc(x.title)+'</strong><span class="mark" aria-label="'+(done.has(x.id)?'읽음':'안 읽음')+'">'+(done.has(x.id)?icon('check'):'·')+'</span></a>';
   }
   list.innerHTML=html||'<p class="empty">'+(q?'검색 결과가 없어요. 다른 키워드를 써 보세요.':'이 필터에 표시할 글이 없어요.')+'</p>';
 }
 function tell(s){const box=$('#toast');box.textContent=s;box.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{box.hidden=true;},1750);}
-function changeTheme(theme){document.documentElement.dataset.theme=theme;$('#theme').setAttribute('aria-label',theme==='dark'?'밝은 테마로 바꾸기':'어두운 테마로 바꾸기');}
+function changeTheme(theme){document.documentElement.dataset.theme=theme; const use=$('#theme use');if(use)use.setAttribute('href',theme==='dark'?'#i-sun':'#i-moon');$('#theme').setAttribute('aria-label',theme==='dark'?'밝은 테마로 바꾸기':'어두운 테마로 바꾸기');}
 changeTheme(read(KEYS.theme)|| (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
 $('#theme').onclick=()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';changeTheme(t);write(KEYS.theme,t);};
+function focusSearch(){mobile.open=true;search.scrollIntoView({block:'nearest'});search.focus({preventScroll:true});}
+$('#search-jump')?.addEventListener('click',focusSearch);
+document.addEventListener('keydown',e=>{
+ if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!(e.target instanceof HTMLElement && (e.target.matches('input, textarea, select') || e.target.isContentEditable))){e.preventDefault();focusSearch();}
+ if(e.key==='Escape'&&document.activeElement===search)search.blur();
+});
 function resumeState(){resume.hidden=!byId.has(state.last); if(!resume.hidden)resume.title=byId.get(state.last).title;}
 function pos(){const top=Math.max(0,-reader.getBoundingClientRect().top+12);const max=Math.max(1,reader.offsetHeight-window.innerHeight+24);return {offset:Math.round(top),ratio:Math.min(1,Math.max(0,top/max))};}
 function paintProgress(){const n=Math.round(pos().ratio*100);$('i',progress).style.width=n+'%';progress.setAttribute('aria-valuenow',String(n));}
@@ -81,10 +88,10 @@ function open(id,{move=true,continueAt=false,updateURL=true,record=true}={}){
   if(record){state.last=id;if(!continueAt)state.pos[id]=0;persist();}
   if(updateURL&&hash()!==id)history.pushState(null,'','#'+id);
   document.title=x.title+' — Everyday';
-  story.innerHTML='<article><header class="article-head"><div class="article-meta"><time datetime="'+esc(x.date+'T'+x.time+':00+09:00')+'">'+esc(x.date+' · '+x.time+' KST')+'</time>'+x.tags.map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+'</div><h2>'+esc(x.title)+'</h2><p>'+esc(x.summary)+'</p><div class="article-actions"><button class="quiet" data-action="done" aria-pressed="'+done.has(id)+'">'+(done.has(id)?'✓ 읽음':'읽음 표시')+'</button><button class="quiet" data-action="share">링크 복사 ↗</button></div></header><div class="prose">'+renderBody(x.body)+'</div></article>';
+  story.innerHTML='<article><header class="article-head"><div class="article-meta"><time datetime="'+esc(x.date+'T'+x.time+':00+09:00')+'">'+esc(x.date+' · '+x.time+' KST')+'</time>'+x.tags.map(t=>'<span class="tag '+(t==='Go'?'go':'k8s')+'">'+esc(t)+'</span>').join('')+'<span class="read-time">'+icon('clock')+'약 '+Math.min(9,Math.max(1,Math.ceil(x.body.replace(/https?:\/\/[^\s)]+/g,'').length/700)))+'분</span>'+'</div><h2>'+esc(x.title)+'</h2><p>'+esc(x.summary)+'</p><div class="article-actions"><button class="quiet" data-action="done" aria-pressed="'+done.has(id)+'">'+icon('check')+'<span>'+(done.has(id)?'읽음':'읽음 표시')+'</span>'+'</button><button class="quiet icon-only" data-action="share" title="링크 복사" aria-label="링크 복사">'+icon('link')+'</button></div></header><div class="prose">'+renderBody(x.body)+'</div></article>';
   const i=issues.indexOf(x), prev=issues[i+1], next=issues[i-1];
-  const link=(o,label)=>o?'<a href="#'+esc(o.id)+'"><small>'+label+'</small>'+esc(o.title)+'</a>':'<span><small>'+label+'</small>'+(label==='← 이전 글'?'첫 글이에요':'최신 글이에요')+'</span>';
-  pager.innerHTML=link(prev,'← 이전 글')+link(next,'다음 글 →');pager.hidden=false;
+  const link=(o,label,arrow)=>o?'<a href="#'+esc(o.id)+'"><small>'+icon(arrow)+label+'</small>'+esc(o.title)+'</a>':'<span><small>'+label+'</small>'+(label==='이전 글'?'첫 글이에요':'최신 글이에요')+'</span>';
+  pager.innerHTML=link(prev,'이전 글','arrow-left')+link(next,'다음 글','arrow-right');pager.hidden=false;
   renderList();resumeState();if(move)jump(offset);else paintProgress();
 }
 async function clipboard(value){
@@ -99,7 +106,7 @@ document.addEventListener('click',async e=>{
   if(action==='done'){
     if(done.has(selected))done.delete(selected);else done.add(selected);
     state.last=selected;state.pos[selected]=pos().offset;
-    button.setAttribute('aria-pressed',String(done.has(selected)));button.textContent=done.has(selected)?'✓ 읽음':'읽음 표시';persist();renderList();
+    button.setAttribute('aria-pressed',String(done.has(selected)));$('span',button).textContent=done.has(selected)?'읽음':'읽음 표시';persist();renderList();
   }else{try{
     const url=new URL(location.href);url.hash=selected;
     await clipboard(action==='share'?url.href:$('pre code',button.closest('.codebox')).textContent);

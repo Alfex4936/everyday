@@ -3,29 +3,61 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Go와 Kubernetes 컨트롤러를 코드로 읽는 개발 로그.">
+<meta name="theme-color" content="#161626">
 <title>Everyday — 개발 로그</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232e5141'/%3E%3Cpath d='M8 9h16M8 16h12M8 23h16' stroke='%23f9faee' stroke-width='3'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="./style.css"><script src="./app.js" defer></script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235843dc'/%3E%3Cpath d='M12 9 5 16l7 7m8-14 7 7-7 7m-2-15-4 16' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css">
+<link rel="stylesheet" href="./style.css?v=2"><script src="./app.js?v=2" defer></script>
 </head>
 <body>
+<svg aria-hidden="true" class="sprite" xmlns="http://www.w3.org/2000/svg">
+ <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18"/></symbol>
+ <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="5.8"/><path d="m15 15 4 4"/></symbol>
+ <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 15.6A8.4 8.4 0 0 1 8.4 4.5 8.4 8.4 0 1 0 19.5 15.6Z"/></symbol>
+ <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+ <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5c-3-2-5.8-2.2-9-1v13c3.2-1.2 6-1 9 1 3-2 5.8-2.2 9-1v-13c-3.2-1.2-6-1-9 1Zm0 0v13"/></symbol>
+ <symbol id="i-link" viewBox="0 0 24 24"><path d="m9 15 6-6m-6 8-1 1a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m0 6a3.5 3.5 0 0 0 5 0l4-4a3.5 3.5 0 0 0-5-5l-1 1"/></symbol>
+ <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M15 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+ <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+ <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></symbol>
+ <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></symbol>
+ <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+ <symbol id="i-list" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M9 5v14m4-9h4m-4 4h4"/></symbol>
+ <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 4v4m8-4v4M4 10h16"/></symbol>
+</svg>
 <a class="skip" href="#reader">본문으로 건너뛰기</a>
 <header class="mast">
  <div class="mast-inner">
- <a class="brand" id="home" href="./" aria-label="Everyday 최신 글"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>Everyday<span class="brand-point">.</span></a>
- <div class="mast-actions"><button class="quiet" id="resume" hidden>이어서 읽기 <span aria-hidden="true">↗</span></button><button class="quiet theme" id="theme" aria-label="어두운 테마로 바꾸기" title="테마 전환">◐</button></div>
+ <a class="brand" id="home" href="./" aria-label="Everyday 최신 글"><span class="brand-icon"><svg aria-hidden="true"><use href="#i-code"/></svg></span>everyday<span class="brand-point">.</span></a>
+ <div class="mast-actions"><button class="quiet resume" id="resume" hidden><svg aria-hidden="true"><use href="#i-book"/></svg><span>이어서 읽기</span></button><button class="quiet icon-only" id="search-jump" aria-label="글 검색" title="글 검색"><svg aria-hidden="true"><use href="#i-search"/></svg></button><button class="quiet icon-only theme" id="theme" aria-label="어두운 테마로 바꾸기" title="테마 전환"><svg aria-hidden="true"><use href="#i-moon"/></svg></button></div>
  </div>
 </header>
 <main class="shell">
  <section class="intro" aria-labelledby="brand-title">
-   <div><h1 id="brand-title">매일, 코드 한 겹.</h1><p>Go와 Kubernetes 컨트롤러를 실제 코드로 읽는 개발 로그.</p></div>
-   <svg class="motif" aria-hidden="true" viewBox="0 0 300 138" fill="none"><defs><pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="currentColor" opacity=".32"/></pattern></defs><path fill="url(#grid)" d="M0 0h300v138H0z"/><circle cx="150" cy="69" r="56" stroke="currentColor" opacity=".14"/><circle cx="150" cy="69" r="40" stroke="currentColor" opacity=".14"/><path d="M79 49h62l19 20h63M81 89h60l19-20" stroke="currentColor" stroke-width="1.6"/><circle cx="79" cy="49" r="5" fill="currentColor"/><circle cx="81" cy="89" r="5" fill="currentColor"/><circle cx="160" cy="69" r="6" fill="currentColor"/><circle cx="223" cy="69" r="5" fill="currentColor"/></svg>
+   <div class="intro-copy"><h1 id="brand-title">매일, 코드를 읽어요<span>.</span></h1><p>Go와 Kubernetes 컨트롤러. 실제 소스에서 찾은 한 가지씩.</p><div class="series"><i></i> 3시간마다 새 글 <span aria-hidden="true">/</span> <span>Go + Kubernetes</span></div></div>
+   <svg class="motif" aria-hidden="true" viewBox="0 0 360 210" fill="none"><defs>
+    <pattern id="dotmap" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#a49cfa" opacity=".27"/></pattern>
+    <linearGradient id="plane" x1="80" y1="39" x2="294" y2="146" gradientUnits="userSpaceOnUse"><stop stop-color="#4437a0"/><stop offset="1" stop-color="#2a2461"/></linearGradient>
+    <linearGradient id="wire" x1="95" y1="44" x2="288" y2="157" gradientUnits="userSpaceOnUse"><stop stop-color="#9786ff"/><stop offset="1" stop-color="#6252d5"/></linearGradient>
+    </defs>
+    <path fill="url(#dotmap)" d="M0 0h360v210H0z"/>
+    <path d="M177 89 308 128 182 179 50 140 177 89Z" stroke="#7164d1" stroke-width="1.2" opacity=".52"/>
+    <path d="M177 76 308 115 182 166 50 127 177 76Z" stroke="#7164d1" stroke-width="1.2" opacity=".72"/>
+    <path d="M177 44 308 83v18l-126 51-132-39V95L177 44Z" fill="#211c46" stroke="url(#wire)" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M177 44 308 83 182 134 50 95 177 44Z" fill="url(#plane)" stroke="url(#wire)" stroke-width="1.4"/>
+    <path d="M50 95v18l132 39v-18M182 134l126-51v18l-126 51" stroke="#8675fc" stroke-width="1.1" stroke-linejoin="round"/>
+    <path d="m154 77-22 9 23 7m50-12 23 7-22 9m-18-23-17 25" stroke="#e0d9ff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M26 107h13m-6-6v12m288 20h13m-6-6v12M155 24h13m-6-6v12M288 166h13m-6-6v12" stroke="#a99bff" opacity=".75"/>
+    <circle cx="96" cy="161" r="3" fill="#bbaaef"/><circle cx="280" cy="45" r="3" fill="#bbaaef"/>
+   </svg>
  </section>
  <div class="layout">
   <aside class="archive" id="archive" aria-label="글 아카이브">
-   <div class="archive-head"><h2>아카이브</h2><span id="count"></span></div>
-   <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="제목, 코드, 키워드 검색" aria-label="아카이브 검색"></label>
-   <div class="filters" aria-label="주제 필터"><button data-tag="all" aria-pressed="true">전체</button><button data-tag="Go" aria-pressed="false">Go</button><button data-tag="Kubernetes" aria-pressed="false">Kubernetes</button><button data-tag="unread" aria-pressed="false">안 읽음</button></div>
-   <details id="mobile-archive" class="mobile-disclosure"><summary>날짜별 글 목록</summary></details>
+   <div class="archive-head"><h2><svg aria-hidden="true"><use href="#i-list"/></svg>아카이브</h2><span id="count" aria-live="polite"></span></div>
+   <label class="search"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" placeholder="제목, 코드, 키워드" aria-label="아카이브 검색"><kbd aria-hidden="true">/</kbd></label>
+   <div class="filters" aria-label="주제 필터"><button data-tag="all" aria-pressed="true">전체</button><button data-tag="Go" aria-pressed="false">Go</button><button data-tag="Kubernetes" aria-pressed="false">K8s</button><button data-tag="unread" aria-pressed="false">안 읽음</button></div>
+   <details id="mobile-archive" class="mobile-disclosure"><summary><svg aria-hidden="true"><use href="#i-calendar"/></svg>날짜별 글 목록</summary></details>
    <div id="entries"></div>
   </aside>
   <section class="reader" id="reader" tabindex="-1" aria-label="본문">
@@ -34,7 +66,7 @@
    <nav id="pager" class="pager" aria-label="이전 글과 다음 글" hidden></nav>
   </section>
  </div>
- <footer>EVERYDAY <span>읽던 글과 위치는 이 브라우저에만 저장돼요.</span></footer>
+ <footer><span class="footer-wordmark">everyday.</span><span>읽던 글과 위치는 이 브라우저에만 저장돼요.</span></footer>
 </main>
 <div class="toast" id="toast" role="status" hidden></div>
 </body></html>
