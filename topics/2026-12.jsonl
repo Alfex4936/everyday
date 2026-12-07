@@ -10,3 +10,4 @@
 {"id":"errors-cleanup","g":"go.errors.as_first_match","gc":"errors.As는 합쳐진 오류 트리에서 깊이 우선으로 첫 타입 일치만 꺼낸다.","k":"k8s.client.ignore_not_found_joined_error","kc":"합친 에러 전체에 IgnoreNotFound를 쓰면 별개 정리 실패까지 숨길 수 있다."}
 {"id":"ssa-omission","g":"go.json.unmarshal_map_retains_omitted_keys","gc":"기존 map에 JSON을 Unmarshal하면 새 JSON에 없는 기존 키가 남는다.","k":"k8s.ssa.omission_and_field_ownership","kc":"다음 Apply에서 생략한 필드는 단독 소유인지 공동 소유인지에 따라 제거 여부가 갈린다."}
 {"id":"20261207-2100","g":"go.time.unix_seconds_precision","gc":"Time.Unix는 초만 반환해서 같은 초의 서로 다른 시점이 같은 값이 된다.","k":"k8s.job.failure_target_vs_failed","kc":"FailureTarget은 종료 시작 신호이며 기본 설정의 Failed는 Pod 종료까지 기다린다."}
+{"id":"20261208-0000","g":"go.sync.oncevalues_caches_first_error","gc":"OnceValues는 첫 에러까지 결과로 보관하므로 다음 호출이 초기화를 재시도하지 않는다.","k":"k8s.pdb.unready_eviction_with_zero_allowance","kc":"기본 IfHealthyBudget은 현재 Ready 수가 목표치를 충족하면 disruptionsAllowed가 0이어도 Running 중인 NotReady Pod의 eviction을 허용할 수 있다."}
