@@ -8,7 +8,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235843dc'/%3E%3Cpath d='M12 9 5 16l7 7m8-14 7 7-7 7m-2-15-4 16' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css">
-<link rel="stylesheet" href="./style.css?v=3"><script src="./app.js?v=3" defer></script>
+<link rel="stylesheet" href="./style.css?v=4"><script src="./app.js?v=4" defer></script>
 </head>
 <body>
 <svg aria-hidden="true" class="sprite" xmlns="http://www.w3.org/2000/svg">
@@ -52,13 +52,28 @@
     <circle cx="96" cy="161" r="3" fill="#bbaaef"/><circle cx="280" cy="45" r="3" fill="#bbaaef"/>
    </svg>
  </section>
+ <section class="reading-memory" id="reading-memory" aria-label="마지막 읽은 글" hidden>
+  <span class="memory-icon"><svg aria-hidden="true"><use href="#i-book"/></svg></span>
+  <div class="memory-copy"><span id="memory-meta"></span><strong id="memory-title"></strong></div>
+  <button class="quiet memory-open" id="memory-open">이어서 읽기<svg aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
+ </section>
  <div class="layout">
   <aside class="archive" id="archive" aria-label="글 아카이브">
-   <div class="archive-head"><h2><svg aria-hidden="true"><use href="#i-list"/></svg>아카이브</h2><span id="count" aria-live="polite"></span></div>
+   <div class="archive-head"><h2><svg aria-hidden="true"><use href="#i-list"/></svg>아카이브</h2><div class="archive-tools"><span id="count" aria-live="polite"></span><button class="quiet icon-only" id="calendar-open" type="button" aria-label="날짜 선택 달력" title="날짜 선택" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-calendar"/></svg></button></div></div>
    <label class="search"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" placeholder="제목, 코드, 키워드" aria-label="아카이브 검색"><kbd aria-hidden="true">/</kbd></label>
    <div class="filters" aria-label="주제 필터"><button data-tag="all" aria-pressed="true">전체</button><button data-tag="Go" aria-pressed="false">Go</button><button data-tag="Kubernetes" aria-pressed="false">K8s</button><button data-tag="unread" aria-pressed="false">안 읽음</button></div>
    <details id="mobile-archive" class="mobile-disclosure"><summary><svg aria-hidden="true"><use href="#i-calendar"/></svg>날짜별 글 목록</summary></details>
-   <div id="entries"></div>
+   <div class="archive-results">
+    <nav class="day-controls" aria-label="날짜별 글 탐색">
+     <div class="day-shortcuts"><button id="first-day" type="button">첫날부터</button><button id="latest-day" type="button">최신 날짜</button></div>
+     <div class="day-pager">
+      <button id="previous-day" type="button" aria-label="이전 날짜" title="이전 날짜"><svg aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
+      <span id="archive-day" aria-live="polite"></span>
+      <button id="next-day" type="button" aria-label="다음 날짜" title="다음 날짜"><svg aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
+     </div>
+    </nav>
+    <div id="entries"></div>
+   </div>
   </aside>
   <section class="reader" id="reader" tabindex="-1" aria-label="본문">
    <div id="progress" class="progress" role="progressbar" aria-label="현재 글 스크롤 진행률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
@@ -68,5 +83,16 @@
  </div>
  <footer><span class="footer-wordmark">everyday.</span><span>읽던 글과 위치는 이 브라우저에만 저장돼요.</span></footer>
 </main>
+<dialog id="calendar" class="calendar" aria-labelledby="calendar-title">
+ <div class="calendar-head"><h2 id="calendar-title">날짜로 찾기</h2><button class="quiet icon-only" id="calendar-close" aria-label="달력 닫기" type="button">×</button></div>
+ <div class="calendar-month">
+  <button id="previous-month" type="button" aria-label="이전 달"><svg aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
+  <strong id="month-title" aria-live="polite"></strong>
+  <button id="next-month" type="button" aria-label="다음 달"><svg aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
+ </div>
+ <div class="calendar-week" aria-hidden="true"><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span><span>일</span></div>
+ <div class="calendar-grid" id="calendar-grid"></div>
+ <p class="calendar-note">점이 있는 날짜에는 글이 있어요.</p>
+</dialog>
 <div class="toast" id="toast" role="status" hidden></div>
 </body></html>
