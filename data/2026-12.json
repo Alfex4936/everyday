@@ -124,7 +124,7 @@
     "date": "2026-12-07",
     "time": "19:40",
     "title": "필드를 빼면 그대로일까, 지워질까?",
-    "summary": "Go의 JSON 지도는 값을 남기고, Kubernetes SSA는 소유권을 따져.",
+    "summary": "Go의 JSON 디코딩은 값을 남기고, Kubernetes SSA는 소유권을 따져.",
     "tags": [
       "Go",
       "Kubernetes"
