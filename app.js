@@ -199,7 +199,7 @@ resume.onclick=$('#memory-open').onclick=()=>{if(state.last){mobile.open=false;o
 search.addEventListener('input',()=>{if(search.value)mobile.open=true;renderList();});
 $('.filters').addEventListener('click',e=>{const b=e.target.closest('[data-tag]');if(!b)return;filter=b.dataset.tag;for(const item of document.querySelectorAll('.filters button'))item.setAttribute('aria-pressed',String(item===b));mobile.open=true;renderList();});
 window.addEventListener('scroll',onScroll,{passive:true});window.addEventListener('resize',paintProgress);
-window.addEventListener('pagehide',saveCurrent);window.addEventListener('hashchange',()=>{const target=byId.has(hash())?hash():issues[0]?.id;if(target&&target!==selected)open(target,{updateURL:false});});
+window.addEventListener('pagehide',saveCurrent);window.addEventListener('hashchange',()=>{const target=byId.has(hash())?hash():issues[0]?.id;if(target&&target!==selected)open(target,{updateURL:false,continueAt:true});});
 async function get(path){const r=await fetch(path,{cache:'no-cache'});if(!r.ok)throw Error(path);return r.json();}
 (async()=>{
  try{
