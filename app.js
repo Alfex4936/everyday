@@ -25,10 +25,31 @@ function inline(s){
     return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener noreferrer">'+esc(m[1])+' ↗</a>':esc(p);
   }).join('');
 }
+const goKeywords = new Set('break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var'.split(' '));
+const goTypes = new Set('any bool byte comparable complex64 complex128 error float32 float64 int int8 int16 int32 int64 rune string uint uint8 uint16 uint32 uint64 uintptr'.split(' '));
+const goConstants = new Set(['true','false','nil','iota']);
 function highlight(raw,lang){
-  if(lang!=='go')return esc(raw);
-  return raw.split(/(\/\/[^\n]*|"(?:[^"\\]|\\.)*"|`[^`]*`|\b(?:func|var|type|defer|return|range|for|struct|if|true|false|nil)\b)/g).map((p,i)=>
-    i%2?'<span class="syntax-'+(p.startsWith('//')?'comment':p[0]==='"'||p[0]==='`'?'string':'keyword')+'">'+esc(p)+'</span>':esc(p)).join('');
+  if(!['go','golang'].includes(lang))return esc(raw);
+  const token = /(?<comment>\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)|(?<string>"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|\x60[^\x60]*\x60)|(?<number>\b(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.[\d_]*)?(?:[eE][+-]?[\d_]+)?i?))|(?<word>[\p{L}_][\p{L}\p{N}_]*)|(?<op>:=|==|!=|<=|>=|&&|\|\||<-|\+\+|--|[+\-*\/%&|^!<>=~:])/gu;
+  let out='', pos=0;
+  for(const m of raw.matchAll(token)){
+    const value=m[0], start=m.index;
+    out+=esc(raw.slice(pos,start));
+    pos=start+value.length;
+    let kind;
+    if(m.groups.comment)kind='comment';
+    else if(m.groups.string)kind='string';
+    else if(m.groups.number)kind='number';
+    else if(m.groups.op)kind='operator';
+    else if(goKeywords.has(value))kind='keyword';
+    else if(goTypes.has(value))kind='type';
+    else if(goConstants.has(value))kind='constant';
+    else if(/^\s*\(/.test(raw.slice(pos)))kind='call';
+    else if(raw[start-1]==='.')kind='member';
+    else if(/^\s*\./.test(raw.slice(pos)))kind='namespace';
+    out+=kind?'<span class="syntax-'+kind+'">'+esc(value)+'</span>':esc(value);
+  }
+  return out+esc(raw.slice(pos));
 }
 function renderBody(markdown){
   const blocks=markdown.split(/^\x60\x60\x60([a-z0-9-]*)\s*\n([\s\S]*?)^\x60\x60\x60[ \t]*$/gm);
@@ -90,8 +111,9 @@ function open(id,{move=true,continueAt=false,updateURL=true,record=true}={}){
   document.title=x.title+' — Everyday';
   story.innerHTML='<article><header class="article-head"><div class="article-meta"><time datetime="'+esc(x.date+'T'+x.time+':00+09:00')+'">'+esc(x.date+' · '+x.time+' KST')+'</time>'+x.tags.map(t=>'<span class="tag '+(t==='Go'?'go':'k8s')+'">'+esc(t)+'</span>').join('')+'<span class="read-time">'+icon('clock')+'약 '+Math.min(9,Math.max(1,Math.ceil(x.body.replace(/https?:\/\/[^\s)]+/g,'').length/700)))+'분</span>'+'</div><h2>'+esc(x.title)+'</h2><p>'+esc(x.summary)+'</p><div class="article-actions"><button class="quiet" data-action="done" aria-pressed="'+done.has(id)+'">'+icon('check')+'<span>'+(done.has(id)?'읽음':'읽음 표시')+'</span>'+'</button><button class="quiet icon-only" data-action="share" title="링크 복사" aria-label="링크 복사">'+icon('link')+'</button></div></header><div class="prose">'+renderBody(x.body)+'</div></article>';
   const i=issues.indexOf(x), prev=issues[i+1], next=issues[i-1];
-  const link=(o,label,arrow)=>o?'<a href="#'+esc(o.id)+'"><small>'+icon(arrow)+label+'</small>'+esc(o.title)+'</a>':'<span><small>'+label+'</small>'+(label==='이전 글'?'첫 글이에요':'최신 글이에요')+'</span>';
-  pager.innerHTML=link(prev,'이전 글','arrow-left')+link(next,'다음 글','arrow-right');pager.hidden=false;
+  const link=(post,label,arrow,side)=>post?'<a class="pager-'+side+'" href="#'+esc(post.id)+'"><small>'+icon(arrow)+label+'</small>'+esc(post.title)+'</a>':'';
+  pager.innerHTML=link(prev,'이전 글','arrow-left','previous')+link(next,'다음 글','arrow-right','next');
+  pager.hidden=!prev&&!next;
   renderList();resumeState();if(move)jump(offset);else paintProgress();
 }
 async function clipboard(value){
