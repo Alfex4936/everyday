@@ -1,0 +1,2 @@
+# Everyday
+Read mode. Editorial notebook: warm paper, sage navigation, dark ink code. The issue and date drive the hierarchy, with a separate archive index and a mobile disclosure. Keep the illustration abstract and secondary. Use legible body type, visible focus and contrast in both themes. Inspiration: Dribbble's Minimal Daily News & Editorial App (type hierarchy), Minimalist Article Reading Experience (quiet reading), Archive Magazine (index structure). Original UI and art, no external assets copied.
