@@ -178,5 +178,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 중급 | `WithoutCancel`은 값은 남기고 취소와 마감은 끊어**\n\n```go\ntype key struct{}\nparent, cancel := context.WithTimeout(context.Background(), time.Hour)\ndefer cancel()\nparent = context.WithValue(parent, key{}, \"req-42\")\nchild := context.WithoutCancel(parent)\ncancel()\n_, hasDeadline := child.Deadline()\nfmt.Println(child.Value(key{}), child.Err(), hasDeadline)\n// 예상 출력: req-42 <nil> false\n```\n\nGo 1.21+의 `WithoutCancel`은 부모의 값을 조회할 수 있지만 부모 취소를 전파하지 않아. 부모의 deadline도 따라오지 않고, 자식의 `Done()`은 nil이야.\n\n요청 취소 뒤에도 짧은 정리 작업이 꼭 필요하다면, 분리한 컨텍스트에 `WithTimeout`을 새로 걸고 그 `cancel`도 호출해. 요청 마감이 알아서 작업을 끊어주지는 않아.\n\n[Go `context.WithoutCancel` 문서](https://pkg.go.dev/context#WithoutCancel)\n\n**Kubernetes · 중급 | `progressDeadlineSeconds`는 자동 롤백 타이머가 아니야**\n\n배포한 새 ReplicaSet이 이미지 오류 등으로 진행하지 못한다고 해보자. v1.32.1 Deployment 컨트롤러는 설정된 시간 동안 진행이 없으면 `Progressing=False`, `reason=ProgressDeadlineExceeded`를 기록해.\n\n마지막 진행 상태를 기준으로 보는 시간이어서 배포 전체의 최대 실행 시간과는 달라. 이 조건을 썼다고 예전 이미지로 되돌리거나 배포 자체를 중단하지도 않아.\n\n**리뷰 체크:** `kubectl describe deployment`에서 이 조건을 보면 새 ReplicaSet과 Pod 이벤트에서 원인을 찾아. 자동 롤백이 요구사항이라면, 이 신호에 반응하는 배포 도구의 정책이 따로 있는지 확인해.\n\n[Deployment 컨트롤러의 상태 분기](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/controller/deployment/progress.go#L40-L106) · [Deployment 진행 기한 문서](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment)"
+  },
+  {
+    "id": "20261208-0900",
+    "date": "2026-12-08",
+    "time": "09:00",
+    "title": "끝 신호가 와도 마지막 데이터는 남아",
+    "summary": "Go Reader의 데이터와 EOF, Kubernetes EndpointSlice의 종료 중 트래픽.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 기초 | `Read`는 데이터와 `io.EOF`를 동시에 줄 수 있어**\n\n```go\nr := iotest.DataErrReader(strings.NewReader(\"ok\"))\nvar buf [8]byte\nn, err := r.Read(buf[:])\nfmt.Println(n, string(buf[:n]), err) // 예상 출력: 2 ok EOF\n```\n\n이 테스트 래퍼는 마지막 데이터와 EOF를 같은 호출에서 받게 해. 래퍼 없이 `strings.Reader`를 쓰면 이 예에서는 첫 호출로 `ok`를 받고, 다음 호출에서 EOF가 와. 둘 다 `io.Reader` 계약에 맞아.\n\n직접 읽기 루프를 짠다면 `buf[:n]`을 먼저 처리하고 나서 `err`를 확인해. 에러를 먼저 보고 빠져나오면 마지막 바이트가 빠질 수 있어. EOF가 아닌 에러는 데이터 일부를 처리했더라도 호출자에게 알려야 해.\n\n[`io.Reader` 계약](https://pkg.go.dev/io#Reader) · [`DataErrReader` 구현](https://github.com/golang/go/blob/go1.24.0/src/testing/iotest/reader.go#L42-L69)\n\n**Kubernetes · 중급 | `ready=false`인데 Service 트래픽이 올 수 있어**\n\nv1.32.1에서 Ready 상태인 Pod에 삭제 타임스탬프가 붙으면, 일반 Service의 EndpointSlice는 `ready=false`, `serving=true`, `terminating=true`가 될 수 있어. 컨트롤러는 Pod의 Ready로 `serving`을 정하고, 종료 중인 주소는 기본적으로 `ready`에서 빼.\n\nkube-proxy는 `ready` 후보를 먼저 쓰지만, 해당 트래픽 정책에서 쓸 후보가 없으면 `serving && terminating` 주소도 후보로 삼아. `Local` 정책이라면 이 판단을 로컬 endpoint에 대해 해.\n\n```sh\nkubectl get endpointslice -l kubernetes.io/service-name=db -o yaml\n```\n\n**리뷰 체크:** “`ready=false`면 새 연결은 절대 안 오나요?” 아니야. 세 조건과 Service의 `publishNotReadyAddresses`, 트래픽 정책을 함께 봐. Ingress나 외부 LB, 이미 열린 연결까지 이 코드가 보장하진 않아.\n\n[EndpointSlice 컨트롤러의 조건 계산](https://github.com/kubernetes/kubernetes/blob/v1.32.1/staging/src/k8s.io/endpointslice/utils.go#L36-L48) · [kube-proxy의 Cluster/Local 선택](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/proxy/topology.go#L43-L108)"
   }
 ]
