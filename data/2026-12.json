@@ -166,5 +166,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 기초 | `select`는 위에 있는 case를 우선하지 않아**\n\n```go\na, b := make(chan struct{}), make(chan struct{})\nclose(a)\nclose(b)\nselect {\ncase <-a:\n    fmt.Println(\"A\")\ncase <-b:\n    fmt.Println(\"B\")\n}\n// 가능한 출력: A 또는 B\n```\n\n닫힌 채널은 즉시 받을 수 있으니 두 case가 모두 준비돼 있어. Go는 그중 하나를 균등한 의사난수로 골라. 한 번 실행한다고 둘 다 나오거나, 여러 번 돌렸을 때 번갈아 나온다는 뜻은 아니야.\n\n이미 취소된 컨텍스트와 아주 짧은 타이머를 함께 `select`하는 테스트에서, 취소 case를 위에 뒀다는 이유로 항상 이긴다고 가정하지 마. Go 1.23의 새 타이머 구현이 이런 가정을 드러낸 사례가 있어.\n\n[Go 명세: select](https://go.dev/ref/spec#Select_statements) · [Go 1.23 타이머: select 경합](https://go.dev/wiki/Go123Timer#select-races)\n\n**Kubernetes · 기초 | DB가 뜨기 전에는 liveness를 검사하지 않게**\n\nDB 프로세스가 복구 중이라 포트를 아직 열지 못했다고 해보자. 여기에 `startupProbe`를 설정하면 kubelet v1.32.1의 probe worker는 그 컨테이너의 `Started`가 참이 될 때까지 readiness와 liveness를 실행하지 않아.\n\n소스의 테스트는 같은 liveness 실패 응답을 넣어도 `Started=false`에서는 무시되고, `true`로 바꾸면 실패가 반영되는 걸 검증해. 시작 검사가 성공한 뒤에는 그 컨테이너의 startup 검사를 더 실행하지 않아.\n\n**리뷰 체크:** 느린 복구를 기다리는 건 `startupProbe`, 요청을 받아도 되는지는 `readinessProbe`, 재시작이 도움이 되는 장애인지는 `livenessProbe`로 나눠. 하나의 `/health`가 세 질문에 같은 답을 한다고 가정하지 마.\n\n[kubelet의 probe 분기](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/kubelet/prober/worker.go#L273-L291) · [liveness 활성화 테스트](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/kubelet/prober/worker_test.go#L540-L558)"
+  },
+  {
+    "id": "20261208-0600",
+    "date": "2026-12-08",
+    "time": "06:00",
+    "title": "취소를 끊는 것과 지연을 보고하는 것",
+    "summary": "Go에서 요청이 끝나도 값은 남기는 법, Kubernetes에서 롤아웃이 멈췄다는 신호의 뜻.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 중급 | `WithoutCancel`은 값은 남기고 취소와 마감은 끊어**\n\n```go\ntype key struct{}\nparent, cancel := context.WithTimeout(context.Background(), time.Hour)\ndefer cancel()\nparent = context.WithValue(parent, key{}, \"req-42\")\nchild := context.WithoutCancel(parent)\ncancel()\n_, hasDeadline := child.Deadline()\nfmt.Println(child.Value(key{}), child.Err(), hasDeadline)\n// 예상 출력: req-42 <nil> false\n```\n\nGo 1.21+의 `WithoutCancel`은 부모의 값을 조회할 수 있지만 부모 취소를 전파하지 않아. 부모의 deadline도 따라오지 않고, 자식의 `Done()`은 nil이야.\n\n요청 취소 뒤에도 짧은 정리 작업이 꼭 필요하다면, 분리한 컨텍스트에 `WithTimeout`을 새로 걸고 그 `cancel`도 호출해. 요청 마감이 알아서 작업을 끊어주지는 않아.\n\n[Go `context.WithoutCancel` 문서](https://pkg.go.dev/context#WithoutCancel)\n\n**Kubernetes · 중급 | `progressDeadlineSeconds`는 자동 롤백 타이머가 아니야**\n\n배포한 새 ReplicaSet이 이미지 오류 등으로 진행하지 못한다고 해보자. v1.32.1 Deployment 컨트롤러는 설정된 시간 동안 진행이 없으면 `Progressing=False`, `reason=ProgressDeadlineExceeded`를 기록해.\n\n마지막 진행 상태를 기준으로 보는 시간이어서 배포 전체의 최대 실행 시간과는 달라. 이 조건을 썼다고 예전 이미지로 되돌리거나 배포 자체를 중단하지도 않아.\n\n**리뷰 체크:** `kubectl describe deployment`에서 이 조건을 보면 새 ReplicaSet과 Pod 이벤트에서 원인을 찾아. 자동 롤백이 요구사항이라면, 이 신호에 반응하는 배포 도구의 정책이 따로 있는지 확인해.\n\n[Deployment 컨트롤러의 상태 분기](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/controller/deployment/progress.go#L40-L106) · [Deployment 진행 기한 문서](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment)"
   }
 ]
