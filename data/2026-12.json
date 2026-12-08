@@ -262,5 +262,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 중급 | `maps.Keys(m)`은 그 순간의 키 목록을 복사하지 않아**\n\n```go\n// Go 1.23+. import: fmt, maps, slices\nm := map[string]int{\"red\": 1}\nkeys := maps.Keys(m)\nsnapshot := slices.Sorted(keys)\n\nm[\"blue\"] = 2\nfmt.Println(snapshot)            // 예상: [red]\nfmt.Println(slices.Sorted(keys)) // 예상: [blue red]\n```\n\n`keys`는 슬라이스가 아니라 반복 함수야. 실제 `range m`은 그 함수를 소비할 때 실행돼. 그래서 같은 `keys`를 두 번 쓰더라도 사이에 원본이 바뀌면 결과가 달라져.\n\n**리뷰 체크:** 지금의 키를 보존하려면 지금 슬라이스로 만들어. 순서가 필요 없으면 `slices.Collect`, 정렬도 필요하면 `slices.Sorted`를 써. 반복 함수라고 해서 다른 고루틴의 동시 쓰기가 안전해지는 건 아니야.\n\n[Go 1.23.0: maps.Keys 구현](https://github.com/golang/go/blob/go1.23.0/src/maps/iter.go#L22-L33) · [표준 라이브러리: slices.Sorted](https://pkg.go.dev/slices#Sorted)\n\n**Kubernetes · 기초 | `cordon` 뒤에도 로그 수집기 Pod가 다시 생길 수 있어**\n\n```text\nv1.32.1: 노드 배치 검사 흐름\ncordon → Node.spec.unschedulable=true\nDaemonSet 컨트롤러 → unschedulable:NoSchedule toleration 추가\n기본 스케줄러 → 이 toleration이 있으면 cordon 검사 통과\n```\n\n보통 Pod는 이 검사에서 막히지만, DaemonSet Pod는 필요한 노드 에이전트가 동작할 수 있도록 예외를 받아. 그래도 자원 부족이나 다른 taint 같은 별도 조건은 여전히 통과해야 해.\n\n**리뷰 체크:** `SchedulingDisabled`는 노드가 비어 있다는 뜻이 아니야. 유지보수 전에는 실제 남은 Pod와 소유자를 봐. `kubectl drain --ignore-daemonsets`의 `ignore`도 DaemonSet Pod를 대신 지워준다는 뜻은 아니야.\n\n[v1.32.1: DaemonSet 자동 toleration](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/controller/daemon/util/daemonset_util.go#L87-L94) · [v1.32.1: 스케줄러의 cordon 검사](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/scheduler/framework/plugins/nodeunschedulable/node_unschedulable.go#L132-L149)"
+  },
+  {
+    "id": "20261209-0900",
+    "date": "2026-12-09",
+    "time": "09:00",
+    "title": "Wait가 너무 일찍 끝나고, HPA는 안 늘어나는 이유",
+    "summary": "WaitGroup은 시작 전에 등록해야 하고, HPA는 CPU 지표가 빠지면 보수적으로 다시 계산해.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 기초 | `Add(1)`을 고루틴 안에 넣으면 `Wait()`가 먼저 끝날 수 있어**\n\n```go\n// import: fmt, sync\nvar wg sync.WaitGroup\nwg.Add(1) // go 문 바깥에서 먼저 등록\ngo func() {\n\tdefer wg.Done()\n\tfmt.Println(\"worker done\")\n}()\nwg.Wait()\nfmt.Println(\"all done\")\n// 예상 출력: worker done → all done\n```\n\n`Add(1)`을 고루틴 시작 부분으로 옮기면, 실행 순서에 따라 `Wait()`가 카운터 0을 보고 바로 돌아와. 나중에 시작한 고루틴을 소급해서 기다려주지는 않아.\n\n**리뷰 체크:** Go 1.25+라면 호출하는 쪽에서 `wg.Go(work)`를 써도 돼. 내부에서 먼저 `Add`하고 고루틴을 시작해. `go wg.Go(work)`로 감싸면 등록을 또 미루는 셈이야.\n\n[Go 1.25.0: WaitGroup.Go 구현](https://github.com/golang/go/blob/go1.25.0/src/sync/waitgroup.go#L219-L241) · [Go 문서: WaitGroup.Add](https://pkg.go.dev/sync#WaitGroup.Add)\n\n**Kubernetes · 중급 | HPA가 CPU 80% / 목표 60%를 보여도 그대로인 경우**\n\n같은 CPU 요청량으로 Ready Pod 4개를 돌리고, CPU 사용률만으로 확장한다고 해보자. 세 Pod는 요청량의 80%를 쓰는데 마지막 하나의 지표가 누락됐어.\n\n```text\n표시할 사용률: (80 + 80 + 80) / 3 = 80%\n확장 판단용:  (80 + 80 + 80 + 0) / 4 = 60%\n목표 60%와 같으므로 현재 4개 유지\n```\n\nv1.32.1 HPA는 확장 방향에서 누락된 Pod를 0으로 가정해 다시 계산해. 그 0은 실제 측정치가 아니고, 상태에는 재계산 전의 사용률을 보고할 수 있어.\n\n**리뷰 체크:** `kubectl describe hpa`의 평균만 보고 계산 오류라 단정하지 마. 같은 시점에 `kubectl top pods`로 각 Pod의 지표가 들어오는지 함께 확인해.\n\n[HPA 공식 알고리즘](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/#algorithm-details) · [v1.32.1: 누락 지표를 임시 값으로 채우고 재계산](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/controller/podautoscaler/replica_calculator.go#L90-L139)"
   }
 ]
