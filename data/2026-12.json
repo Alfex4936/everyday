@@ -250,5 +250,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 기초 | `ParseInt`가 127을 줬다고 파싱에 성공한 건 아니야**\n\n```go\n// import: errors, fmt, strconv\nfor _, raw := range []string{\"100\", \"300\", \"-129\"} {\n\tn, err := strconv.ParseInt(raw, 10, 8)\n\tfmt.Println(n, errors.Is(err, strconv.ErrRange))\n}\n// 예상 출력: 100 false / 127 true / -128 true (각 한 줄)\n```\n\n반환 타입은 `int64`지만, 마지막 인자 `8`은 **부호 있는 8비트에 들어가야 한다**는 뜻이야. 범위를 벗어나면 가장 가까운 한계값과 `ErrRange`를 함께 돌려줘.\n\n**리뷰 체크:** 입력 검증에서 `n`부터 쓰지 말고 `err`를 먼저 봐. 범위를 넘은 설정을 조용히 최댓값으로 적용하는 건 파서의 성공이 아니라 별도로 정할 정책이야.\n\n[Go 표준 라이브러리: strconv.ParseInt](https://pkg.go.dev/strconv#ParseInt)\n\n**Kubernetes · 중급 | `Forbid`가 막은 Job도 늦게 시작할 수 있어**\n\n```yaml\nschedule: \"*/5 * * * *\"\nconcurrencyPolicy: Forbid\nstartingDeadlineSeconds: 180\n```\n\n12:05에 12:00 Job이 아직 돌고 있으면 새 Job은 그때 생성되지 않아. 그런데 이전 Job이 끝난 걸 12:07에 컨트롤러가 관찰하면, 12:05 회차는 3분 허용 시간 안이라 뒤늦게 실행될 수 있어.\n\nv1.32.1은 끝난 Job을 Active 목록에서 지운 뒤 최근 아직 실행되지 않은 시각을 계산해. `Forbid`로 막을 때는 그 시각을 실행한 것으로 기록하지 않아. 반대로 12:09에야 관찰했다면 12:05는 이미 허용 시간을 넘겼어.\n\n**리뷰 체크:** 정시 실행이 중요한 배치라면 ‘겹치지 않게’와 ‘얼마나 늦게 시작해도 되는지’를 따로 정해. `startingDeadlineSeconds`는 시작 허용 시간이지, 실행 중인 Job을 종료하는 타이머가 아니야.\n\n[CronJob 공식 문서: 동시 실행 정책](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/#concurrency-policy) · [v1.32.1: 예약 시각과 Forbid 분기](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/controller/cronjob/cronjob_controllerv2.go#L523-L582)"
+  },
+  {
+    "id": "20261209-0500",
+    "date": "2026-12-09",
+    "time": "05:00",
+    "title": "나중에 읽는 Go 키 목록, cordon을 통과하는 DaemonSet",
+    "summary": "maps.Keys가 키를 읽는 순간과 DaemonSet이 cordon된 노드에 배치될 수 있는 이유.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 중급 | `maps.Keys(m)`은 그 순간의 키 목록을 복사하지 않아**\n\n```go\n// Go 1.23+. import: fmt, maps, slices\nm := map[string]int{\"red\": 1}\nkeys := maps.Keys(m)\nsnapshot := slices.Sorted(keys)\n\nm[\"blue\"] = 2\nfmt.Println(snapshot)            // 예상: [red]\nfmt.Println(slices.Sorted(keys)) // 예상: [blue red]\n```\n\n`keys`는 슬라이스가 아니라 반복 함수야. 실제 `range m`은 그 함수를 소비할 때 실행돼. 그래서 같은 `keys`를 두 번 쓰더라도 사이에 원본이 바뀌면 결과가 달라져.\n\n**리뷰 체크:** 지금의 키를 보존하려면 지금 슬라이스로 만들어. 순서가 필요 없으면 `slices.Collect`, 정렬도 필요하면 `slices.Sorted`를 써. 반복 함수라고 해서 다른 고루틴의 동시 쓰기가 안전해지는 건 아니야.\n\n[Go 1.23.0: maps.Keys 구현](https://github.com/golang/go/blob/go1.23.0/src/maps/iter.go#L22-L33) · [표준 라이브러리: slices.Sorted](https://pkg.go.dev/slices#Sorted)\n\n**Kubernetes · 기초 | `cordon` 뒤에도 로그 수집기 Pod가 다시 생길 수 있어**\n\n```text\nv1.32.1: 노드 배치 검사 흐름\ncordon → Node.spec.unschedulable=true\nDaemonSet 컨트롤러 → unschedulable:NoSchedule toleration 추가\n기본 스케줄러 → 이 toleration이 있으면 cordon 검사 통과\n```\n\n보통 Pod는 이 검사에서 막히지만, DaemonSet Pod는 필요한 노드 에이전트가 동작할 수 있도록 예외를 받아. 그래도 자원 부족이나 다른 taint 같은 별도 조건은 여전히 통과해야 해.\n\n**리뷰 체크:** `SchedulingDisabled`는 노드가 비어 있다는 뜻이 아니야. 유지보수 전에는 실제 남은 Pod와 소유자를 봐. `kubectl drain --ignore-daemonsets`의 `ignore`도 DaemonSet Pod를 대신 지워준다는 뜻은 아니야.\n\n[v1.32.1: DaemonSet 자동 toleration](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/controller/daemon/util/daemonset_util.go#L87-L94) · [v1.32.1: 스케줄러의 cordon 검사](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/scheduler/framework/plugins/nodeunschedulable/node_unschedulable.go#L132-L149)"
   }
 ]
