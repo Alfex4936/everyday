@@ -238,5 +238,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 기초 | `err == nil`은 HTTP 200이라는 뜻이 아니야**\n\n```go\n// import: fmt, net/http, net/http/httptest\nsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {\n\tw.WriteHeader(http.StatusTooManyRequests)\n}))\ndefer srv.Close()\n\nresp, err := srv.Client().Get(srv.URL)\nif err != nil {\n\tpanic(err) // 예제용: 실제 코드에서는 호출자에게 반환\n}\ndefer resp.Body.Close()\nfmt.Println(resp.StatusCode, err) // 예상 출력: 429 <nil>\n```\n\n`Get`이 에러 없이 반환됐다는 건 HTTP 응답을 받았다는 뜻이지, 서버가 요청을 받아들였다는 뜻은 아니야. 상태 코드를 확인하기 전에 성공 응답으로 파싱하면 429 같은 응답을 성공으로 처리할 수 있어.\n\n**리뷰 체크:** 연결 실패와 서버의 429·503을 따로 분류해. API가 약속한 성공 상태를 확인하고, 재시도는 중복 실행에 안전한 요청인지 확인한 뒤 결정해.\n\n[Go 표준 라이브러리: Client.Do](https://pkg.go.dev/net/http#Client.Do)\n\n**Kubernetes · 중급 | `Owns`는 이름이나 라벨이 같은 리소스를 뜻하지 않아**\n\n```go\n// 예시: QueueCluster 컨트롤러의 SetupWithManager 안\nreturn ctrl.NewControllerManagedBy(mgr).\n\tFor(&QueueCluster{}).\n\tOwns(&appsv1.StatefulSet{}).\n\tComplete(r)\n```\n\ncontroller-runtime v0.20.4의 기본 `Owns`는 StatefulSet 이벤트를 받으면 `controller: true`인 owner reference를 봐. 그 참조의 Group과 Kind가 `QueueCluster`와 맞을 때 부모 이름으로 reconcile 요청을 넣어.\n\nStatefulSet을 생성하거나 갱신할 때 `controllerutil.SetControllerReference`로 관계를 설정해. `Owns`를 등록했다고 소유권이 생기는 건 아니야.\n\n**리뷰 체크:** 다른 팀이 소유한 ConfigMap을 이름으로 참조만 한다면 소유권을 가져오지 말고, `Watches`와 매핑 함수로 그 ConfigMap을 참조하는 객체를 찾아 큐에 넣어.\n\n[v0.20.4: Owns가 등록하는 핸들러](https://github.com/kubernetes-sigs/controller-runtime/blob/v0.20.4/pkg/builder/controller.go#L329-L351) · [v0.20.4: owner reference 필터](https://github.com/kubernetes-sigs/controller-runtime/blob/v0.20.4/pkg/handler/enqueue_owner.go#L161-L220)"
+  },
+  {
+    "id": "20261209-0100",
+    "date": "2026-12-09",
+    "time": "01:00",
+    "title": "숫자가 나와도 실패, 건너뛴 CronJob도 아직 후보",
+    "summary": "ParseInt의 범위 오류와 CronJob Forbid가 놓친 예약 시각을 다시 보는 조건.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 기초 | `ParseInt`가 127을 줬다고 파싱에 성공한 건 아니야**\n\n```go\n// import: errors, fmt, strconv\nfor _, raw := range []string{\"100\", \"300\", \"-129\"} {\n\tn, err := strconv.ParseInt(raw, 10, 8)\n\tfmt.Println(n, errors.Is(err, strconv.ErrRange))\n}\n// 예상 출력: 100 false / 127 true / -128 true (각 한 줄)\n```\n\n반환 타입은 `int64`지만, 마지막 인자 `8`은 **부호 있는 8비트에 들어가야 한다**는 뜻이야. 범위를 벗어나면 가장 가까운 한계값과 `ErrRange`를 함께 돌려줘.\n\n**리뷰 체크:** 입력 검증에서 `n`부터 쓰지 말고 `err`를 먼저 봐. 범위를 넘은 설정을 조용히 최댓값으로 적용하는 건 파서의 성공이 아니라 별도로 정할 정책이야.\n\n[Go 표준 라이브러리: strconv.ParseInt](https://pkg.go.dev/strconv#ParseInt)\n\n**Kubernetes · 중급 | `Forbid`가 막은 Job도 늦게 시작할 수 있어**\n\n```yaml\nschedule: \"*/5 * * * *\"\nconcurrencyPolicy: Forbid\nstartingDeadlineSeconds: 180\n```\n\n12:05에 12:00 Job이 아직 돌고 있으면 새 Job은 그때 생성되지 않아. 그런데 이전 Job이 끝난 걸 12:07에 컨트롤러가 관찰하면, 12:05 회차는 3분 허용 시간 안이라 뒤늦게 실행될 수 있어.\n\nv1.32.1은 끝난 Job을 Active 목록에서 지운 뒤 최근 아직 실행되지 않은 시각을 계산해. `Forbid`로 막을 때는 그 시각을 실행한 것으로 기록하지 않아. 반대로 12:09에야 관찰했다면 12:05는 이미 허용 시간을 넘겼어.\n\n**리뷰 체크:** 정시 실행이 중요한 배치라면 ‘겹치지 않게’와 ‘얼마나 늦게 시작해도 되는지’를 따로 정해. `startingDeadlineSeconds`는 시작 허용 시간이지, 실행 중인 Job을 종료하는 타이머가 아니야.\n\n[CronJob 공식 문서: 동시 실행 정책](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/#concurrency-policy) · [v1.32.1: 예약 시각과 Forbid 분기](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/controller/cronjob/cronjob_controllerv2.go#L523-L582)"
   }
 ]
