@@ -202,5 +202,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 기초 | 같은 ‘가’처럼 보여도 `==`는 false일 수 있어**\n\n```go\n// norm은 golang.org/x/text/unicode/norm에서 가져와.\na, b := \"가\", \"\\u1100\\u1161\" // 완성형 한 글자 vs 조합용 자모 두 개\nfmt.Println(a == b, norm.NFC.String(a) == norm.NFC.String(b))\n// 예상 출력: false true\n```\n\nGo는 화면에 보이는 글자가 아니라 바이트를 비교해. `NFC`는 유니코드에서 같은 문자로 정의한 조합을 같은 형태로 맞춰줘.\n\n주소나 이름의 정확 일치 검색에 쓴다면 색인과 검색어 양쪽을 같은 규칙으로 정규화하고, 표시용 원문은 따로 남겨. 오타나 ‘수원’과 ‘수원시’ 같은 표기 차이가 자동으로 해결되는 건 아니야.\n\n[Go 명세: 문자열 비교](https://go.dev/ref/spec#Comparison_operators) · [Go의 유니코드 정규화 설명](https://go.dev/blog/normalization)\n\n**Kubernetes · 중급 | `1000m`를 `1`로 써도 CPU 한도는 같아**\n\n```go\na := resource.MustParse(\"1000m\")\nb := resource.MustParse(\"1\")\nfmt.Println(a.Cmp(b)) // 예상 출력: 0\n```\n\nv1.32.1 ResourceQuota 컨트롤러는 `spec.hard`와 `status.hard`를 `apiequality.Semantic.DeepEqual`로 비교해. 이 비교는 `Quantity`를 만나면 `Cmp`가 0인지 봐. 둘 다 CPU 1코어이니 표기 차이만으로는 한도가 바뀌었다고 판단하지 않아.\n\n**리뷰 체크:** 수량을 비교할 때 문자열이나 내부 구조 대신 `Cmp`를 써. 한도 표기가 같거나 동등해도 `status.used`가 달라졌거나 상태를 처음 채우는 경우에는 컨트롤러가 status를 쓸 수 있어.\n\n[ResourceQuota의 비교와 status 갱신](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/controller/resourcequota/resource_quota_controller.go#L352-L399) · [Quantity의 의미 기반 비교](https://github.com/kubernetes/apimachinery/blob/v0.32.1/pkg/api/equality/semantic.go#L27-L36)"
+  },
+  {
+    "id": "20261208-1500",
+    "date": "2026-12-08",
+    "time": "15:00",
+    "title": "10초를 기다리지 않고, 10초 뒤를 테스트하기",
+    "summary": "Go의 가짜 시계와 ReplicaSet이 Ready Pod를 Available로 세는 시점.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 중급 | `Sleep`은 시간을 보내고, `Wait`은 고루틴을 맞춰줘**\n\n```go\n// Go 1.25+. import: testing, testing/synctest, time\nfunc TestTimer(t *testing.T) {\n\tsynctest.Test(t, func(t *testing.T) {\n\t\tfired := false\n\t\ttime.AfterFunc(10*time.Second, func() { fired = true })\n\n\t\tsynctest.Wait() // 가짜 시계가 앞으로 가기 전에 확인\n\t\tif fired {\n\t\t\tt.Fatal(\"fired early\")\n\t\t}\n\n\t\ttime.Sleep(10 * time.Second) // 테스트 안의 가짜 10초\n\t\tsynctest.Wait()             // 콜백의 쓰기와 동기화\n\t\tif !fired {\n\t\t\tt.Fatal(\"did not fire\")\n\t\t}\n\t})\n}\n```\n\n예상 결과: 실제로 10초를 기다리지 않고 통과해. 모든 고루틴이 멈춰서 기다릴 때는 가짜 시계를 넘기기 전에 대기 중인 `synctest.Wait()`이 먼저 돌아와. 그래서 첫 확인에서는 타이머가 아직 안 울려.\n\n**리뷰 체크:** `Sleep`만으로는 콜백의 쓰기와 테스트의 읽기가 동기화되지 않아. 두 번째 `Wait`도 남겨둬.\n\n[공식 패키지 문서](https://pkg.go.dev/testing/synctest) · [Go 블로그: 가짜 시간과 동기화](https://go.dev/blog/testing-time#waiting-for-quiescence)\n\n**Kubernetes · 중급 | `Ready 3/3`인데 왜 `Available 2/3`일까?**\n\nReplicaSet에 `minReadySeconds: 20`이 있고 세 번째 Pod가 방금 Ready가 됐다면 `readyReplicas`는 3, `availableReplicas`는 아직 2일 수 있어. v1.32.1은 현재 Ready인 Pod 중 Ready 전환 시각에서 설정 시간이 지난 Pod만 Available로 세어.\n\n```text\n의사코드 · Pod가 NotReady → Ready로 바뀌면\n  enqueue(replicaSet)                 # Ready 수부터 반영\n  enqueueAfter(replicaSet, 20s + 1s)  # 새 Pod 이벤트 없이 재확인\n```\n\n`+1s`는 v1.32.1의 큐 타이밍 오차 보정이야. 정확히 21초 뒤에 상태가 바뀌는 보장은 없어. 재확인할 때 그 Pod가 여전히 Ready여야 해.\n\n**리뷰 체크:** Available이 낮으면 Pod의 Ready 전환 시각과 `minReadySeconds`를 같이 봐. 이 설정은 ReplicaSet의 집계 기준이지, Service가 트래픽을 보내기 전 기다리는 시간이 아니야.\n\n[Available 판정](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/api/v1/pod/util.go#L299-L315) · [ReplicaSet이 재확인하는 경로](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/controller/replicaset/replica_set.go#L463-L481)"
   }
 ]
