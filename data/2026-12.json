@@ -310,5 +310,17 @@
       "Kubernetes"
     ],
     "body": "**Go | 빈 문자열은 매치 실패가 아닐 수 있어**\n\n`regexp.FindString`은 매치가 없을 때도, 길이 0인 매치를 찾았을 때도 `\"\"`를 반환해. 예를 들어 `^a*$`에서 `*`는 `a`가 0번 나오는 것도 허용해.\n\n```go\npackage main\n\nimport (\n    \"fmt\"\n    \"regexp\"\n)\n\nfunc main() {\n    re := regexp.MustCompile(`^a*$`)\n    for _, s := range []string{\"\", \"z\"} {\n        fmt.Printf(\"%q: %q, %#v\\n\", s,\n            re.FindString(s), re.FindStringIndex(s))\n    }\n}\n```\n\n예상 출력: 빈 입력은 `\"\": \"\", []int{0, 0}`, `z`는 `\"z\": \"\", []int(nil)`. `[0, 0]`은 시작과 끝이 같은 유효한 매치야. 인덱스는 문자가 아니라 바이트 기준이야.\n\n**리뷰 체크:** 존재 여부만 필요하면 `MatchString`, 위치도 필요하면 `FindStringIndex(s) != nil`을 써. `FindString(s) != \"\"`는 빈 매치를 놓쳐.\n\n[Go 표준 라이브러리: Regexp.FindString](https://pkg.go.dev/regexp#Regexp.FindString) · [Regexp.FindStringIndex](https://pkg.go.dev/regexp#Regexp.FindStringIndex)\n\n**Kubernetes | preStop 뒤에 30초가 다시 시작되진 않아**\n\nPod 종료 유예 시간은 `preStop`이 실행되기 전에 흐르기 시작해. 일반적인 종료에서 `preStop`은 컨테이너 종료 신호보다 먼저 실행되고, 둘은 같은 시간 예산을 써.\n\n```go\n// kubelet v1.32.1 핵심 흐름 (의사코드)\ngrace := 30 // terminationGracePeriodSeconds\nhookElapsed := 25 // preStop에 걸린 시간(초)\nremaining := grace - hookElapsed // 약 5초\n// 남은 시간을 런타임의 StopContainer에 넘김\n```\n\n예를 들어 훅이 25초를 쓰면 애플리케이션이 종료 신호를 받은 뒤 쓸 수 있는 시간은 약 5초야. 실제 구현에는 최소 종료 대기 시간 같은 경계 처리도 있어.\n\n**운영 체크:** 훅 시간과 앱의 종료 신호 처리 시간을 따로 재 봐. 훅이 거의 모든 시간을 쓴다면 유예 시간을 늘리기 전에 훅을 줄일 수 있는지 확인해.\n\n[Kubernetes 컨테이너 생명주기 훅](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/) · [kubelet v1.32.1 StopContainer 호출](https://github.com/kubernetes/kubernetes/blob/v1.32.1/pkg/kubelet/kuberuntime/kuberuntime_container.go#L791-L811)"
+  },
+  {
+    "id": "20261210-0100",
+    "date": "2026-12-10",
+    "time": "01:00",
+    "title": "타이머는 멈췄는데, 롤백 번호는 왜 오를까?",
+    "summary": "Go 타이머를 두 번 멈춰 보고, StatefulSet이 예전 설정을 되살릴 때 새 번호를 붙이는 이유를 확인해.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go | Stop이 false여도 읽을 값이 있다는 뜻은 아니야**\n\n`time.NewTimer`로 만든 타이머를 두 번 멈춰 보자. 두 번째 `Stop()`은 `false`지만, 첫 호출에서 이미 멈췄기 때문에 읽어낼 틱은 없어.\n\n```go\npackage main\n\nimport (\n    \"fmt\"\n    \"time\"\n)\n\nfunc main() {\n    t := time.NewTimer(time.Hour)\n    fmt.Println(t.Stop()) // true\n    fmt.Println(t.Stop()) // false\n    select {\n    case <-t.C:\n        fmt.Println(\"tick\")\n    default:\n        fmt.Println(\"no tick\")\n    }\n}\n```\n\n예상 출력은 `true`, `false`, `no tick`이야. Go 1.27부터는 채널 타이머에서 옛 버퍼 방식이 제거됐어. `Stop()`이 끝난 뒤에는 멈추기 전의 틱을 받을 수 없어.\n\n**리뷰 체크:** Go 1.27+에선 `Stop()`이 `false`라고 무조건 `<-t.C`로 비우면 멈춰 버릴 수 있어. Go 1.23–1.26 코드는 메인 모듈 버전과 호환 설정도 먼저 확인해.\n\n[Go 표준 라이브러리: Timer.Stop](https://pkg.go.dev/time#Timer.Stop) · [Go 1.27 런타임 변경](https://go.dev/doc/go1.27#runtime)\n\n**Kubernetes | 옛 설정으로 돌렸는데 revision 번호가 커진 이유**\n\nStatefulSet이 템플릿 A(1)에서 B(2)로 바뀌었다가 A로 돌아왔다고 해 보자. A와 같은 `ControllerRevision`이 아직 남아 있고 최신이 아니라면, 컨트롤러는 그 객체를 재사용하면서 번호를 3으로 바꿔.\n\n```go\n// StatefulSet v1.36.0 (핵심 흐름 의사코드)\nnext := latest.Revision + 1 // B(2) 다음은 3\nupdateRevision(oldA, next)  // A의 이름과 데이터 유지\n```\n\n결과는 B(2), A(3)야. 새 번호는 이번에 선택한 설정의 순서를 나타내지, 스냅샷을 하나 더 만들었다는 뜻은 아니야.\n\n**리뷰 체크:** 번호가 올라갔다고 Pod까지 돌아온 건 아니야. `currentRevision`과 `updateRevision`을 비교하고 실제 Pod 상태도 확인해.\n\n[Kubernetes v1.36.0 StatefulSet 개정 선택](https://github.com/kubernetes/kubernetes/blob/v1.36.0/pkg/controller/statefulset/stateful_set_control.go#L280-L310) · [ControllerRevision 갱신 구현](https://github.com/kubernetes/kubernetes/blob/v1.36.0/pkg/controller/history/controller_history.go#L323-L343)"
   }
 ]
