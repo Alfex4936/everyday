@@ -442,5 +442,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 같은 0이라도 `ok`가 다르다**\n\n버퍼에 `0`을 넣고 채널을 닫아도 그 값은 남아 있어. 처음 읽은 `0`은 보낸 값이고, 두 번째 `0`은 버퍼까지 비어서 나온 기본값이야.\n\n```go\npackage main\n\nimport \"fmt\"\n\nfunc main() {\n    ch := make(chan int, 1)\n    ch <- 0\n    close(ch)\n\n    v, ok := <-ch\n    fmt.Println(v, ok) // 0 true\n    v, ok = <-ch\n    fmt.Println(v, ok) // 0 false\n}\n```\n\n**리뷰 체크**: 값이 `0`인지 말고 `ok`를 봐. 값만 끝까지 읽으려면 `for v := range ch`면 돼. 다른 채널도 보는 `select`라면 `!ok`에서 이 채널 변수를 `nil`로 바꿔야 닫힌 케이스가 계속 선택되지 않아.\n\n[Go 명세: 채널 수신 연산자](https://go.dev/ref/spec#Receive_operator)\n\n**Kubernetes · 캐시가 찼어도 처리기가 끝난 건 아니다**\n\n이미 동작 중인 인포머에 핸들러를 새로 붙이면 캐시는 준비됐어도 새 핸들러가 기존 객체의 `OnAdd`를 처리 중일 수 있어. client-go는 이 두 상태를 따로 알려줘.\n\n```go\n// 흐름 예시. reg는 AddEventHandler가 반환한 등록 핸들.\ncacheReady := informer.HasSynced()\ninitialCallbacksDone := reg.HasSynced()\n// 둘 다 true여도 큐에 넣은 키의 Reconcile은 별개.\n```\n\n**리뷰 체크**: 시작할 때 캐시 조회만 필요한지, 초기 콜백까지 끝나야 하는지 먼저 정해. 콜백이 키를 큐에 넣는 구조라면 작업 완료는 큐에 넣었다는 사실이 아니라 대상 리소스 상태로 확인해.\n\n[client-go 핸들러 계약](https://github.com/kubernetes/client-go/blob/v0.37.2/tools/cache/shared_informer.go#L263-L275) · [등록 직후를 검증한 테스트](https://github.com/kubernetes/client-go/blob/v0.37.2/tools/cache/shared_informer_test.go#L1108-L1162)"
+  },
+  {
+    "id": "20261211-2100",
+    "date": "2026-12-11",
+    "time": "21:00",
+    "title": "100ms 틱을 놓쳤다면, 리스 시간도 다시 셀까?",
+    "summary": "느린 Go 작업은 틱을 쌓아두지 않고, Kubernetes는 같은 Lease를 다시 읽어도 만료를 늦추지 않아.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 기초 | 틱 하나가 작업 하나를 보장하진 않아**\n\n`time.NewTicker`는 밀린 신호를 모두 저장하는 큐가 아니야. 받는 쪽이 느리면 전송 간격을 조정하거나 틱을 건너뛸 수 있어.\n\n```go\n// main 안에서 실행하는 예시 (fmt, time).\nt := time.NewTicker(100 * time.Millisecond)\ndefer t.Stop()\nstart := time.Now()\nfor i := 0; i < 4; i++ {\n    <-t.C\n    fmt.Println(time.Since(start).Round(time.Millisecond))\n    time.Sleep(250 * time.Millisecond)\n}\n```\n\n예상: 네 줄은 찍히지만 100ms 간격은 아니야. 다음 수신 전에 작업이 250ms 동안 이 루프를 막고, 그동안 놓친 틱을 전부 따라잡지 않아. 정확한 숫자는 스케줄링에 따라 달라져. 코드는 실행하지 않았어.\n\n**리뷰 체크**: 주기적 상태 확인엔 틱이 적당해. 100ms마다 생기는 일을 하나도 빠짐없이 처리해야 한다면 작업을 별도로 큐에 남겨.\n\n[Go 1.27.5: NewTicker](https://pkg.go.dev/time@go1.27.5#NewTicker)\n\n**Kubernetes · 심화 | 같은 Lease를 다시 읽어도 시계는 안 리셋돼**\n\nclassic client-go v0.37.2는 다른 리더의 만료를 볼 때 `renewTime`을 내 시계와 직접 비교하지 않아. 리스 레코드가 달라진 걸 내 시계로 관찰한 시각에, 레코드의 리스 기간을 더해.\n\n```go\n// 의사코드: 관찰하는 프로세스의 로컬 초.\nobservedAt := 5 // 바뀐 레코드를 처음 읽음\n// 9초에 같은 바이트를 다시 읽어도 그대로 5.\ndeadline := observedAt + 15\nfmt.Println(19 < deadline, 20 < deadline) // true false\n```\n\n그래서 이 관찰자는 24초가 아니라 20초부터 리스를 만료로 봐. 만료는 새 리더가 됐다는 뜻은 아니야. 리스를 획득하려면 API 서버에 쓰기도 성공해야 해.\n\n**리뷰 체크**: 리더 교체가 늦다면 원격 시각만 보지 말고, 새 레코드가 실제로 관찰됐는지와 API 호출 지연도 봐.\n\n[레코드가 바뀔 때만 관찰 시각 갱신](https://github.com/kubernetes/client-go/blob/v0.37.2/tools/leaderelection/leaderelection.go#L484-L494) · [유효 기간 판정](https://github.com/kubernetes/client-go/blob/v0.37.2/tools/leaderelection/leaderelection.go#L548-L564)"
   }
 ]
