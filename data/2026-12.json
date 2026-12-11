@@ -430,5 +430,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 기초 | `LimitReader`는 초과를 오류로 알려주지 않아**\n\n4바이트 읽기와 4바이트보다 긴 입력 거절은 달라. `io.LimitReader(r, 4)`에 `ReadAll`을 쓰면 `ABCD`와 `ABCDE` 모두 `\"ABCD\", nil`이 나와. 한도에 도달했을 때도 EOF를 내고, `ReadAll`은 EOF를 성공으로 취급하거든.\n\n입력 **전체**의 상한을 검사하려면 딱 1바이트 더 읽어 봐.\n\n```go\n// import: errors, io\nfunc readSmall(r io.Reader) ([]byte, error) {\n    const max = 4 // 예제 상한: 4 bytes\n    b, err := io.ReadAll(io.LimitReader(r, max+1))\n    if err != nil {\n        return nil, err\n    }\n    if len(b) > max {\n        return nil, errors.New(\"input too large\")\n    }\n    return b, nil\n}\n```\n\n문서 기준 예상 결과: `ABCD`는 통과, `ABCDE`는 `input too large`. 이 함수가 확인하는 건 글자 수가 아니라 바이트 수야.\n\n**리뷰 체크**: 미리보기라면 `LimitReader(r, max)`가 맞아. 완전한 입력이 필요한 경로라면 정확히 한도인 경우와 1바이트 초과를 둘 다 테스트해.\n\n[Go 1.27.5 · LimitedReader](https://pkg.go.dev/io@go1.27.5#LimitedReader) · [ReadAll의 EOF 처리](https://pkg.go.dev/io@go1.27.5#ReadAll)\n\n**Kubernetes · 중급 | generation 필터가 annotation 변경도 걸러**\n\n`/status`를 분리한 커스텀 리소스에서 `GenerationChangedPredicate`는 Update의 이전·새 `generation`만 비교해. annotation만 바꾸면 generation은 그대로라, annotation으로 백업 설정을 바꿔도 그 Update로는 reconcile이 큐에 들어가지 않아.\n\n두 변경을 다 처리하려면 해당 리소스 watch에 두 필터를 OR로 붙일 수 있어.\n\n```go\n// 의사코드: backupv1.Backup은 가상의 커스텀 리소스.\nreturn ctrl.NewControllerManagedBy(mgr).\n    For(&backupv1.Backup{}, builder.WithPredicates(\n        predicate.Or(\n            predicate.GenerationChangedPredicate{},\n            predicate.AnnotationChangedPredicate{},\n        ),\n    )).Complete(r)\n```\n\n이제 spec만 바뀌거나 annotation만 바뀐 Update도 통과해. 같은 generation에서 `/status`만 바뀌면 여전히 걸러져. 또 위 예제는 모든 annotation 키를 보니 필요하면 실제 입력으로 쓰는 키만 비교해.\n\n**리뷰 체크**: status가 다른 경로에서 지워져도 자동으로 복구돼야 한다면 이 필터에만 기대지 마. 상태 변경을 따로 받아야 하는지 확인해.\n\n[controller-runtime v0.24.1 · generation과 annotation 필터](https://github.com/kubernetes-sigs/controller-runtime/blob/v0.24.1/pkg/predicate/predicate.go#L172-L256)"
+  },
+  {
+    "id": "20261211-1700",
+    "date": "2026-12-11",
+    "time": "17:00",
+    "title": "채널은 닫혔는데 왜 값이 나오지?",
+    "summary": "Go 채널의 버퍼가 비었다는 신호와 Kubernetes 인포머의 초기화 신호를 구분해 보자.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 같은 0이라도 `ok`가 다르다**\n\n버퍼에 `0`을 넣고 채널을 닫아도 그 값은 남아 있어. 처음 읽은 `0`은 보낸 값이고, 두 번째 `0`은 버퍼까지 비어서 나온 기본값이야.\n\n```go\npackage main\n\nimport \"fmt\"\n\nfunc main() {\n    ch := make(chan int, 1)\n    ch <- 0\n    close(ch)\n\n    v, ok := <-ch\n    fmt.Println(v, ok) // 0 true\n    v, ok = <-ch\n    fmt.Println(v, ok) // 0 false\n}\n```\n\n**리뷰 체크**: 값이 `0`인지 말고 `ok`를 봐. 값만 끝까지 읽으려면 `for v := range ch`면 돼. 다른 채널도 보는 `select`라면 `!ok`에서 이 채널 변수를 `nil`로 바꿔야 닫힌 케이스가 계속 선택되지 않아.\n\n[Go 명세: 채널 수신 연산자](https://go.dev/ref/spec#Receive_operator)\n\n**Kubernetes · 캐시가 찼어도 처리기가 끝난 건 아니다**\n\n이미 동작 중인 인포머에 핸들러를 새로 붙이면 캐시는 준비됐어도 새 핸들러가 기존 객체의 `OnAdd`를 처리 중일 수 있어. client-go는 이 두 상태를 따로 알려줘.\n\n```go\n// 흐름 예시. reg는 AddEventHandler가 반환한 등록 핸들.\ncacheReady := informer.HasSynced()\ninitialCallbacksDone := reg.HasSynced()\n// 둘 다 true여도 큐에 넣은 키의 Reconcile은 별개.\n```\n\n**리뷰 체크**: 시작할 때 캐시 조회만 필요한지, 초기 콜백까지 끝나야 하는지 먼저 정해. 콜백이 키를 큐에 넣는 구조라면 작업 완료는 큐에 넣었다는 사실이 아니라 대상 리소스 상태로 확인해.\n\n[client-go 핸들러 계약](https://github.com/kubernetes/client-go/blob/v0.37.2/tools/cache/shared_informer.go#L263-L275) · [등록 직후를 검증한 테스트](https://github.com/kubernetes/client-go/blob/v0.37.2/tools/cache/shared_informer_test.go#L1108-L1162)"
   }
 ]
