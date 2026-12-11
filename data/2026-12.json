@@ -478,5 +478,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 문자열 Builder를 값으로 넘기면?**\n\n`strings.Builder`는 제로값으로 시작할 수 있어. 하지만 한 번 쓴 Builder를 값으로 복사하고 복사본에 쓰면 패닉이 나.\n\n```go\nfunc addSuffix(b *strings.Builder) {\n    b.WriteString(\"ops\")\n}\n\nvar b strings.Builder\nb.WriteString(\"dev\")\naddSuffix(&b)\nfmt.Println(b.String()) // devops\n\ncloned := b\ncloned.WriteString(\"!\") // panic\n```\n\nGo 1.27.5에서 `devops`가 출력된 뒤 복사본 쓰기에서 패닉이 났어. 쓰기 메서드는 처음 사용한 Builder의 주소를 기억해서 복사본을 감지해.\n\n**리뷰 체크**: 이미 쓴 Builder를 헬퍼에 넘길 땐 `*strings.Builder`로 받아. Builder를 필드로 가진 구조체를 값으로 복사하는 것도 조심.\n\n[Go 1.27.5 · Builder 구현](https://github.com/golang/go/blob/go1.27.5/src/strings/builder.go#L14-L45)\n\n**Kubernetes · DeleteFunc에 Pod가 안 올 때**\n\n인포머가 워치 중 삭제를 놓쳤다가 다음 목록에서 빠진 걸 발견하면, 삭제 콜백에 Pod 대신 `DeletedFinalStateUnknown`을 줄 수 있어. 키는 있지만 내부 객체는 오래됐을 수 있어.\n\n```go\n// client-go 기본 ResourceEventHandlerFuncs 예시\nDeleteFunc: func(obj any) {\n    key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(obj)\n    if err != nil {\n        log.Error(err, \"삭제 키를 읽지 못함\")\n        return\n    }\n    queue.Add(key) // 예: demo/cache-0\n},\n```\n\n**리뷰 체크**: `obj.(*corev1.Pod)`로 단정하지 마. 큐에는 키만 넣고, 정리 전에 같은 이름의 새 객체가 생겼는지 다시 봐. 아래 upstream 테스트는 읽었고 실행하진 않았어.\n\n[client-go v0.37.2 · 키 추출](https://github.com/kubernetes/client-go/blob/v0.37.2/tools/cache/controller.go#L608-L615) · [삭제 누락 테스트](https://github.com/kubernetes/client-go/blob/v0.37.2/tools/cache/delta_fifo_test.go#L573-L597)"
+  },
+  {
+    "id": "20261212-0900",
+    "date": "2026-12-12",
+    "time": "09:00",
+    "title": "설정 파일은 바뀌었는데 앱은 왜 옛 값을 읽을까?",
+    "summary": "Go에서 파일을 다시 열어야 하는 이유와 Kubernetes ConfigMap이 Pod 안에서 교체되는 방식을 같이 봐.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 파일 이름이 같아도, 열린 파일은 그대로**\n\nLinux에서 `os.Rename`으로 파일을 교체해도 이미 열어 둔 `*os.File`은 기존 파일을 읽어. 같은 경로를 새로 열어야 교체된 파일을 읽어.\n\n빈 임시 폴더에서 `config`에 `v1`, `config.next`에 `v2`를 저장한 뒤 실행해 봐. Go 1.27.5/Linux에서 `v1 / v2`가 나왔어.\n\n```go\npackage main\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"os\"\n)\n\nfunc must[T any](v T, err error) T {\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\treturn v\n}\n\nfunc main() {\n\told := must(os.Open(\"config\"))\n\tdefer old.Close()\n\tmust(0, os.Rename(\"config.next\", \"config\"))\n\tfmt.Printf(\"%s / %s\\n\", must(io.ReadAll(old)),\n\t\tmust(os.ReadFile(\"config\")))\n}\n```\n\n**리뷰 체크**: 리로드가 `Seek(0, 0)`만 한다면 여전히 옛 파일이야. 새 경로를 열고 파싱에 성공한 뒤 설정을 바꿔.\n\n[Go os.Rename](https://pkg.go.dev/os@go1.27.5#Rename) · [Linux rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html)\n\n**Kubernetes · ConfigMap 변경을 파일에서 읽으려면**\n\n일반 ConfigMap 디렉터리 마운트에선 kubelet이 새 파일을 준비한 뒤 `..data` 링크를 교체해. Pod 경로는 같지만 저 링크가 새 파일로 이어져. API 수정과 Pod 반영은 동시에 일어나지 않아.\n\n```go\n// 디렉터리 마운트에서 리로드마다 파일을 새로 열어.\nb, err := os.ReadFile(\"/etc/app/config.yaml\")\n// 의사코드: 읽기와 검증이 성공한 경우에만 적용.\nif err == nil {\n\tapplyIfValid(b)\n}\n```\n\n**리뷰 체크**: 같은 파일을 `subPath`로 마운트하면 다시 열어도 새 값이 안 와. 핫 리로드가 필요하면 별도 디렉터리에 마운트하고, Pod 안 파일과 앱이 적용한 버전을 따로 확인해. v1.37.2 소스 기준이야.\n\n[ConfigMap 갱신 문서](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically) · [v1.37.2 AtomicWriter](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/volume/util/atomic_writer.go#L95-L120)"
   }
 ]
