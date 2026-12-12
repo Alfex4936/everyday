@@ -490,5 +490,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 파일 이름이 같아도, 열린 파일은 그대로**\n\nLinux에서 `os.Rename`으로 파일을 교체해도 이미 열어 둔 `*os.File`은 기존 파일을 읽어. 같은 경로를 새로 열어야 교체된 파일을 읽어.\n\n빈 임시 폴더에서 `config`에 `v1`, `config.next`에 `v2`를 저장한 뒤 실행해 봐. Go 1.27.5/Linux에서 `v1 / v2`가 나왔어.\n\n```go\npackage main\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"os\"\n)\n\nfunc must[T any](v T, err error) T {\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\treturn v\n}\n\nfunc main() {\n\told := must(os.Open(\"config\"))\n\tdefer old.Close()\n\tmust(0, os.Rename(\"config.next\", \"config\"))\n\tfmt.Printf(\"%s / %s\\n\", must(io.ReadAll(old)),\n\t\tmust(os.ReadFile(\"config\")))\n}\n```\n\n**리뷰 체크**: 리로드가 `Seek(0, 0)`만 한다면 여전히 옛 파일이야. 새 경로를 열고 파싱에 성공한 뒤 설정을 바꿔.\n\n[Go os.Rename](https://pkg.go.dev/os@go1.27.5#Rename) · [Linux rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html)\n\n**Kubernetes · ConfigMap 변경을 파일에서 읽으려면**\n\n일반 ConfigMap 디렉터리 마운트에선 kubelet이 새 파일을 준비한 뒤 `..data` 링크를 교체해. Pod 경로는 같지만 저 링크가 새 파일로 이어져. API 수정과 Pod 반영은 동시에 일어나지 않아.\n\n```go\n// 디렉터리 마운트에서 리로드마다 파일을 새로 열어.\nb, err := os.ReadFile(\"/etc/app/config.yaml\")\n// 의사코드: 읽기와 검증이 성공한 경우에만 적용.\nif err == nil {\n\tapplyIfValid(b)\n}\n```\n\n**리뷰 체크**: 같은 파일을 `subPath`로 마운트하면 다시 열어도 새 값이 안 와. 핫 리로드가 필요하면 별도 디렉터리에 마운트하고, Pod 안 파일과 앱이 적용한 버전을 따로 확인해. v1.37.2 소스 기준이야.\n\n[ConfigMap 갱신 문서](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically) · [v1.37.2 AtomicWriter](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/volume/util/atomic_writer.go#L95-L120)"
+  },
+  {
+    "id": "20261212-1300",
+    "date": "2026-12-12",
+    "time": "13:00",
+    "title": "복제한 요청의 본문, 지명된 노드의 의미",
+    "summary": "Go 요청을 복제해도 본문은 공유돼. Kubernetes 노드 지명은 실제 배치보다 앞선 힌트야.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · `Clone` 해도 본문 읽기는 공유돼**\n\n요청 헤더는 복제본에서 따로 바꿀 수 있어. 하지만 `Body`는 같은 리더를 가리켜서, 복제본에서 다 읽으면 원본에도 남은 게 없어.\n\n```go\npackage main\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"net/http\"\n\t\"strings\"\n)\n\nfunc main() {\n\tsrc := strings.NewReader(\"abc\")\n\tr, _ := http.NewRequest(\"POST\",\n\t\t\"/\", src)\n\tdefer r.Body.Close()\n\n\tc := r.Clone(r.Context())\n\ta, _ := io.ReadAll(c.Body)\n\tb, _ := io.ReadAll(r.Body)\n\tfmt.Printf(\"%q / %q\\n\", a, b)\n}\n```\n\nGo 1.27.5에서 `\"abc\" / \"\"`가 나왔어. 요청을 네트워크로 보내진 않았어.\n\n**리뷰 체크**: 본문을 다시 읽어야 한다면 `GetBody`가 있을 때 새 리더를 얻어. `strings.Reader`로 만든 요청에는 자동 설정되지만, 모든 스트리밍 입력이 재생 가능한 건 아니야.\n\n[Go 1.27.5 Request.Clone](https://pkg.go.dev/net/http@go1.27.5#Request.Clone) · [NewRequestWithContext](https://pkg.go.dev/net/http@go1.27.5#NewRequestWithContext)\n\n**Kubernetes · 노드를 지명해도 배치는 아직**\n\n선점으로 노드 A를 지명한 Pod는 기존 Pod의 종료를 기다릴 수 있어. 그사이 B가 비면 스케줄러는 B에 배치할 수 있어.\n\nv1.37.2의 두 필드를 분리하는 표시용 의사코드야.\n\n```go\nswitch {\ncase pod.Spec.NodeName != \"\":\n\treturn \"assigned\"\ncase pod.Status.NominatedNodeName != \"\":\n\treturn \"nominated\"\ndefault:\n\treturn \"unassigned\"\n}\n```\n\n**리뷰 체크**: 운영 화면에서 노드 배치는 `spec.nodeName`으로 확인해. 트래픽을 받을 준비가 됐는지는 `Ready`를 따로 봐.\n\n[Kubernetes 선점 문서](https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/#user-exposed-information) · [v1.37.2 PodStatus 소스](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/api/core/v1/types.go#L5322-L5330)"
   }
 ]
