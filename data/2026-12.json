@@ -550,5 +550,17 @@
       "Kubernetes"
     ],
     "body": "**Go · `AfterFunc`를 멈추는 건 콜백이 끝날 때까지 기다리는 게 아냐**\n\n`context.AfterFunc`는 취소가 오면 콜백을 별도 고루틴에서 실행해. 아래에선 콜백이 시작한 걸 확인한 뒤, 아직 `release`를 닫지 않은 상태에서 `stop()`을 불러.\n\n```go\npackage main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nfunc main() {\n\tctx, cancel := context.WithCancel(context.Background())\n\tstarted := make(chan struct{})\n\trelease := make(chan struct{})\n\tdone := make(chan struct{})\n\tstop := context.AfterFunc(ctx, func() {\n\t\tclose(started)\n\t\t<-release\n\t\tclose(done)\n\t})\n\tcancel()\n\t<-started\n\n\tfmt.Println(\"stop:\", stop())\n\tclose(release)\n\t<-done\n\tfmt.Println(\"cleanup: done\")\n}\n```\n\n```text\nstop: false\ncleanup: done\n```\n\nGo 1.27.5 실행 결과야(`AfterFunc`는 Go 1.21부터). `stop()`은 콜백 실행을 막았을 때만 `true`야. 이미 시작했거나 앞서 중지된 경우엔 `false`야.\n\n**리뷰 체크:** 정리가 끝나야 자원을 재사용할 수 있다면 `done` 같은 신호를 따로 써. `false`만 보고 무조건 기다리면, 앞선 `stop()`이 콜백을 막은 경우 멈출 수 있어.\n\n[Go context.AfterFunc](https://pkg.go.dev/context@go1.27.5#AfterFunc)\n\n**Kubernetes · Job을 재개하면 제한 시간을 새로 세**\n\nJob의 `suspend: true`는 실행 중인 컨테이너를 얼려 두는 스위치가 아냐. Job 컨트롤러는 활성 Pod를 삭제해. 아래는 백업 Job 설정 조각이야.\n\n```yaml\nspec:\n  suspend: true\n  activeDeadlineSeconds: 600\n```\n\n예를 들어 9분 실행한 Job이 실제로 중지됐다가 정상 재개되면, 남은 1분이 아니라 새 시작 시각부터 600초를 세. v1.37.2 기본 설정에선 중지 때 `status.startTime`을 지우고, 재개할 때 현재 시각으로 다시 기록해.\n\n**리뷰 체크:** 재개 후에도 전체 작업을 처음부터 10분으로 제한하려면 원래 시작 시각을 별도로 저장해. 위 동작은 v1.37.2 소스로 확인했어. 클러스터 실행은 하지 않았어.\n\n[Job 중지 문서](https://kubernetes.io/docs/concepts/workloads/controllers/job/#suspending-a-job) · [Job 컨트롤러 v1.37.2](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/controller/job/job_controller.go#L1162-L1192)"
+  },
+  {
+    "id": "20261213-0900",
+    "date": "2026-12-13",
+    "time": "09:00",
+    "title": "같은 에러, 같은 Pod, 달라진 연결",
+    "summary": "Go에서 %w가 보존하는 에러와, ReplicaSet에서 라벨 변경이 끊는 소유 관계.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 같은 에러 문구인데 `errors.Is`는 왜 다를까?**\n\n`fmt.Errorf`의 `%v`와 `%w`는 아래에서 같은 문구를 만들어. `%w`만 원래 에러를 감싸서 호출자가 `errors.Is`로 찾을 수 있게 해.\n\n```go\npackage main\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"io/fs\"\n)\n\nfunc main() {\n\twrapped := fmt.Errorf(\"load snapshot: %w\", fs.ErrNotExist)\n\ttext := fmt.Errorf(\"load snapshot: %v\", fs.ErrNotExist)\n\n\tfmt.Println(wrapped.Error() == text.Error())\n\tfmt.Println(errors.Is(wrapped, fs.ErrNotExist))\n\tfmt.Println(errors.Is(text, fs.ErrNotExist))\n}\n```\n\n```text\ntrue\ntrue\nfalse\n```\n\nGo 1.27.5 실행 결과야. `%w`와 `errors.Is`는 Go 1.13부터 쓸 수 있어.\n\n**리뷰 체크:** 스냅샷이 없을 때 호출자가 새로 만들어야 한다면 그 분기용 에러를 보존해. 내부 저장소를 바꿀 수 있는 공개 API라면, 내부 에러보다 패키지가 정한 에러를 노출하는 게 좋아.\n\n[Go 공식 블로그: 에러 감싸기](https://go.dev/blog/go1.13-errors#whether-to-wrap)\n\n**Kubernetes · Pod 라벨 하나로 ReplicaSet 소유권이 풀릴 수 있어**\n\nReplicaSet이 `app=cache`로 관리 중인 Pod의 라벨을 `app=debug`로 바꿔 보자. v1.37.2 컨트롤러는 관리 중인 활성 Pod가 셀렉터에서 벗어나면, 자기 `ownerReference`를 없애는 패치를 보내. Pod를 삭제하는 요청은 아니야.\n\n```text\n# v1.37.2 흐름을 단순화한 의사코드\n내 Pod + 라벨 불일치 → 소유 참조 제거\n소유자 없는 Pod + 라벨 일치 → 입양 시도\n다른 컨트롤러의 Pod → 건너뜀\n```\n\n**리뷰 체크:** 복제본 1개에서 저 Pod가 빠지면 ReplicaSet이 대체 Pod를 만들 수 있어. 디버깅용 라벨을 바꾸기 전에 셀렉터를 보고, 바꾼 뒤엔 `metadata.ownerReferences`와 Pod 수를 확인해. 소스로 검증했고 클러스터에서는 실행하지 않았어.\n\n[ReplicaSet v1.37.2](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/controller/replicaset/replica_set.go#L792-L824) · [소유권 판단 및 제거 패치](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/controller/controller_ref_manager.go#L54-L250)"
   }
 ]
