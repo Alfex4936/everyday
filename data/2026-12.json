@@ -562,5 +562,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 같은 에러 문구인데 `errors.Is`는 왜 다를까?**\n\n`fmt.Errorf`의 `%v`와 `%w`는 아래에서 같은 문구를 만들어. `%w`만 원래 에러를 감싸서 호출자가 `errors.Is`로 찾을 수 있게 해.\n\n```go\npackage main\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"io/fs\"\n)\n\nfunc main() {\n\twrapped := fmt.Errorf(\"load snapshot: %w\", fs.ErrNotExist)\n\ttext := fmt.Errorf(\"load snapshot: %v\", fs.ErrNotExist)\n\n\tfmt.Println(wrapped.Error() == text.Error())\n\tfmt.Println(errors.Is(wrapped, fs.ErrNotExist))\n\tfmt.Println(errors.Is(text, fs.ErrNotExist))\n}\n```\n\n```text\ntrue\ntrue\nfalse\n```\n\nGo 1.27.5 실행 결과야. `%w`와 `errors.Is`는 Go 1.13부터 쓸 수 있어.\n\n**리뷰 체크:** 스냅샷이 없을 때 호출자가 새로 만들어야 한다면 그 분기용 에러를 보존해. 내부 저장소를 바꿀 수 있는 공개 API라면, 내부 에러보다 패키지가 정한 에러를 노출하는 게 좋아.\n\n[Go 공식 블로그: 에러 감싸기](https://go.dev/blog/go1.13-errors#whether-to-wrap)\n\n**Kubernetes · Pod 라벨 하나로 ReplicaSet 소유권이 풀릴 수 있어**\n\nReplicaSet이 `app=cache`로 관리 중인 Pod의 라벨을 `app=debug`로 바꿔 보자. v1.37.2 컨트롤러는 관리 중인 활성 Pod가 셀렉터에서 벗어나면, 자기 `ownerReference`를 없애는 패치를 보내. Pod를 삭제하는 요청은 아니야.\n\n```text\n# v1.37.2 흐름을 단순화한 의사코드\n내 Pod + 라벨 불일치 → 소유 참조 제거\n소유자 없는 Pod + 라벨 일치 → 입양 시도\n다른 컨트롤러의 Pod → 건너뜀\n```\n\n**리뷰 체크:** 복제본 1개에서 저 Pod가 빠지면 ReplicaSet이 대체 Pod를 만들 수 있어. 디버깅용 라벨을 바꾸기 전에 셀렉터를 보고, 바꾼 뒤엔 `metadata.ownerReferences`와 Pod 수를 확인해. 소스로 검증했고 클러스터에서는 실행하지 않았어.\n\n[ReplicaSet v1.37.2](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/controller/replicaset/replica_set.go#L792-L824) · [소유권 판단 및 제거 패치](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/controller/controller_ref_manager.go#L54-L250)"
+  },
+  {
+    "id": "20261213-1300",
+    "date": "2026-12-13",
+    "time": "13:00",
+    "title": "에러가 났는데, 어디까지 바뀌었지?",
+    "summary": "Go 설정 파싱과 Kubernetes 업그레이드에서 실패 후에도 남는 변경.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 중급 | Unmarshal이 에러를 내도 값은 바뀔 수 있어**\n\n```go\npackage main\n\nimport (\n\t\"encoding/json\"\n\t\"errors\"\n\t\"fmt\"\n)\n\ntype Config struct {\n\tWorkers int\n\tTimeout int\n}\n\nfunc main() {\n\tlive := Config{Workers: 2, Timeout: 30}\n\terr := json.Unmarshal([]byte(`{\"workers\":4,\"timeout\":\"oops\"}`), &live)\n\n\tvar bad *json.UnmarshalTypeError\n\tif !errors.As(err, &bad) {\n\t\tpanic(\"expected type error\")\n\t}\n\tfmt.Printf(\"%s: %+v\\n\", bad.Field, live)\n}\n```\n\n실제 출력: `timeout: {Workers:4 Timeout:30}`. `timeout`에서 실패했지만 앞서 쓴 `Workers`는 돌아오지 않아.\n\n설정은 **별도 변수에 파싱하고 검증에 성공한 뒤** 교체해.\n\n[Go: Unmarshal](https://pkg.go.dev/encoding/json@go1.27.5#Unmarshal)\n\n**Kubernetes · 심화 | 강제 Apply도 유효성 검사를 건너뛰진 못해**\n\nMultigres의 v0.11.1 → 개발 버전 업그레이드에서, 기존 Deployment에 서버가 넣은 `rollingUpdate`가 남은 채 새 설정이 `type: Recreate`를 요구했어.\n\n```yaml\n# 업그레이드에서 거부된 조합의 요약\nstrategy:\n  type: Recreate\n  rollingUpdate: {maxSurge: 25%, maxUnavailable: 25%}\n```\n\nKubernetes v1.35는 이 조합을 거부해. `--force-conflicts`는 필드 소유권 충돌을 해결하는 옵션이라 검증 에러엔 소용없어. 제보에선 **CRD·웹훅은 갱신됐는데 운영자 이미지는 이전 버전**이었고, 신규 설치는 통과했어.\n\n**리뷰 체크:** 새 클러스터 설치만 테스트하지 말고 직전 릴리스에서 올려 봐. 실패하면 적용된 리소스와 컨트롤러 이미지 버전을 따로 확인해.\n\n[Multigres 업그레이드 제보](https://github.com/multigres/multigres-operator/issues/850) · [Kubernetes 검증 코드](https://github.com/kubernetes/kubernetes/blob/v1.35.10/pkg/apis/apps/validation/validation.go#L607-L615)"
   }
 ]
