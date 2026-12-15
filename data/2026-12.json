@@ -730,5 +730,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 음수도 0 쪽으로 자른다**\n\n`Duration.Truncate(time.Second)`는 초 아래 자릿수를 버려. 음수에선 수직선 왼쪽으로 내리는 floor와 달라. 예를 들어 `-1.5s`는 `-2s`가 아니라 `-1s`가 돼.\n\n```go\npackage main\n\nimport (\n\t\"fmt\"\n\t\"time\"\n)\n\nfunc main() {\n\tfor _, d := range []time.Duration{\n\t\t-1500 * time.Millisecond,\n\t\t-500 * time.Millisecond,\n\t\t1500 * time.Millisecond,\n\t} {\n\t\tfmt.Printf(\"%v → %v\\n\", d, d.Truncate(time.Second))\n\t}\n}\n```\n\nGo 1.27.5 실행 결과: `-1.5s → -1s`, `-500ms → 0s`, `1.5s → 1s`. 단위가 0 이하라면 원값을 그대로 돌려줘.\n\n**리뷰 체크:** 만료 여부는 `deadline.Sub(now) <= 0`처럼 원값으로 판단하고, 초 단위 절삭은 표시할 때만 써. 먼저 자르면 아직 500ms 남았는데도 만료로 처리할 수 있어.\n\n[Go 표준 라이브러리: Duration.Truncate](https://pkg.go.dev/time#Duration.Truncate)\n\n**Kubernetes · 이미 못 쓰는 Pod를 먼저 교체한다**\n\nStatefulSet v1.37.2의 `Parallel` 롤링 업데이트는 이전 리비전 Pod를 두 번 훑어. 먼저 교체 대상 중 이미 Available이 아니고 종료 중이 아닌 Pod를 삭제해. 그다음에야 남은 한도만큼 정상 Pod를 더 삭제해.\n\n예를 들어 복제본 3개가 모두 이전 리비전이고 `maxUnavailable: 1`일 때, `db-0`만 이미 Available이 아니라면 한도가 꽉 차 있어도 `db-0` 교체는 진행할 수 있어. 정상인 `db-1`과 `db-2`는 이 단계에서 그대로 둬.\n\n```go\n// Parallel 교체 단계만 단순화한 의사코드\nreplaceOldUnavailablePodsInUpdateRange()\nremaining := maxUnavailable - alreadyUnavailable\nif remaining > 0 {\n\treplaceAtMostOldAvailablePods(remaining)\n}\n```\n\n**리뷰 체크:** 업데이트가 멈춘 것 같으면 Pod의 리비전, 종료 여부, `minReadySeconds`를 같이 봐. Ready가 방금 true가 된 Pod도 아직 Available로 계산되지 않을 수 있어. 위 예시는 v1.37.2 구현을 읽어 확인했고 클러스터 테스트는 하지 않았어.\n\n[Kubernetes v1.37.2: StatefulSet 갱신 코드](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/controller/statefulset/stateful_set_control.go)"
+  },
+  {
+    "id": "20261215-2100",
+    "date": "2026-12-15",
+    "time": "21:00",
+    "title": "분기를 끄고, 삭제 순서를 정하기",
+    "summary": "nil 채널로 select 분기를 끄고, ReplicaSet의 삭제 비용이 언제 적용되는지 읽어봐.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 닫힌 채널은 nil로 바꿔야 빠진다**\n\n닫힌 채널은 버퍼가 비고 나면 받는 쪽에 제로값을 즉시 돌려줘. 그래서 `for` 안에서 같은 `select`를 돌리면 이미 처리한 종료 신호가 또 선택될 수 있어.\n\n그 분기만 끄고 루프는 유지하려면 채널 변수에 `nil`을 넣어. nil 채널의 송수신은 준비되지 않아서 그 `case`는 선택되지 않아.\n\n```go\npackage main\n\nimport \"fmt\"\n\nfunc main() {\n\tdone := make(chan struct{})\n\tclose(done)\n\tfor i := 0; i < 3; i++ {\n\t\tselect {\n\t\tcase <-done:\n\t\t\tfmt.Println(\"done\")\n\t\t\tdone = nil\n\t\tdefault:\n\t\t\tfmt.Println(\"other work\")\n\t\t}\n\t}\n}\n```\n\nGo 1.27.5 실행 결과: `done` 한 번, `other work` 두 번. `done = nil`을 빼면 `done`만 세 번 나와.\n\n**리뷰 체크:** 실제 작업 루프에서 모든 채널이 nil이고 `default`도 없으면 영원히 대기해. 독립된 종료 경로를 두거나 마지막 입력이 끝나면 루프를 빠져나와.\n\n[Go 명세: select](https://go.dev/ref/spec#Select_statements)\n\n**Kubernetes · 삭제 비용은 보호막이 아니다**\n\nReplicaSet을 줄일 때 `controller.kubernetes.io/pod-deletion-cost`가 낮은 Pod가 먼저 선택될 수 있어. 하지만 v1.37.2 정렬은 노드 배정 여부, Phase, Ready를 먼저 보고, 그다음에 이 값을 비교해.\n\n같은 노드에 할당된 Running Pod 둘이라도 A가 NotReady이고 비용이 100, B가 Ready이고 비용이 0이면 A가 먼저야. 둘 다 Ready라면 이 비교에선 비용이 0인 B가 먼저고.\n\n```go\n// PodDeletionCost가 활성화된 경우의 정렬 순서 일부 (의사코드)\nif assignedDiffers { return unassignedFirst }\nif phaseDiffers    { return pendingBeforeUnknownBeforeRunning }\nif readyDiffers    { return notReadyFirst }\nif costDiffers     { return lowerCostFirst }\n// 다음 비교 기준으로 계속\n```\n\n**리뷰 체크:** 이 값은 일부 Pod를 골라 줄일 때의 힌트야. 복제본을 0으로 줄이면 정렬도 건너뛰므로 비용을 높여도 남지 않아. v1.37.2 코드와 정렬 테스트를 읽어 확인했고 클러스터에서 실행하진 않았어.\n\n[정렬 기준](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/controller/controller_utils.go) · [ReplicaSet 삭제 대상 선택](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/controller/replicaset/replica_set.go)"
   }
 ]
