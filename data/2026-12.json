@@ -910,5 +910,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 큰따옴표로 감싸도 JSON은 아닐 수 있어**\n\n`strconv.Quote`는 문자열을 **Go 소스에 쓸 리터럴**로 바꿔. 로그에서 제어 문자를 드러낼 때는 좋지만, 그 결과를 JSON에 그대로 붙이면 깨질 수 있어.\n\n```go\ns := \"\\x01\"\ngoLiteral := strconv.Quote(s)\njsonValue, err := json.Marshal(s)\nif err != nil {\n    return err\n}\nfmt.Println(goLiteral, json.Valid([]byte(goLiteral)))\nfmt.Println(string(jsonValue), json.Valid(jsonValue))\n```\n\n예상 출력은 첫 줄 `\"\\x01\" false`, 둘째 줄 `\"\\u0001\" true`야. Go는 `\\x` 이스케이프를 이해하지만 JSON은 이해하지 못해. 예제는 에러를 반환하는 함수 안에서 `encoding/json`, `fmt`, `strconv`를 쓴다고 가정했어.\n\n**리뷰 체크**: 수동으로 JSON 문자열을 이어 붙이는 코드가 있으면 `json.Marshal`로 바꿔. 구조체나 맵도 통째로 인코딩하는 편이 덜 헷갈려.\n\n[Go 표준 라이브러리: strconv.Quote](https://pkg.go.dev/strconv#Quote) · [encoding/json.Marshal](https://pkg.go.dev/encoding/json#Marshal)\n\n**Kubernetes · 선택 필드는 값보다 존재 여부가 먼저야**\n\nCRD에서 선택 필드 아래에 CEL 규칙 `self == oldSelf`만 넣으면, 이미 있는 값을 다른 값으로 바꾸는 건 막아. 하지만 기본 전이 규칙은 그 필드의 이전 값과 새 값이 둘 다 있을 때만 실행돼. 필드를 추가하거나 삭제하는 업데이트는 빠져나가.\n\n```yaml\n# 필수 부모 spec의 스키마 조각. storageClass 자체는 선택 필드.\ntype: object\nproperties:\n  storageClass:\n    type: string\nx-kubernetes-validations:\n  - rule: \"has(self.storageClass) == has(oldSelf.storageClass) && (!has(self.storageClass) || self.storageClass == oldSelf.storageClass)\"\n    message: \"storageClass cannot change after creation\"\n```\n\n필수 부모에 규칙을 두면 수정할 때 **있음→없음**과 **없음→있음**도 비교할 수 있어. 생성 때부터 반드시 있어야 하는 필드라면 이 전이 규칙 대신 필수 여부도 별도로 선언해.\n\n**리뷰 체크**: CRD 전이 규칙을 테스트할 땐 기존 값 교체뿐 아니라 추가·삭제·최초 생성도 각각 넣어봐. 이 예제는 `optionalOldSelf`를 쓰지 않는 기본 동작이야.\n\n[Kubernetes 공식 문서: CRD 전이 규칙 (CEL 검증 안정화 v1.29)](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#transition-rules)"
+  },
+  {
+    "id": "20261218-0900",
+    "date": "2026-12-18",
+    "time": "09:00",
+    "title": "끝났다는 신호, 준비됐다는 신호",
+    "summary": "Go에서는 비어 있는 입력과 잘린 헤더를, Kubernetes에서는 공개된 주소와 실제 준비 상태를 구분해.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 헤더를 한 바이트라도 읽었다면**\n\n고정 길이 헤더를 읽을 때는 “다음 메시지가 없음”과 “메시지가 중간에 잘림”을 구분해야 해. `io.ReadFull`은 버퍼를 전부 채울 때까지 읽고, 입력이 모자라면 읽은 바이트 수도 돌려줘.\n\n```go\npackage main\n\nimport (\n    \"fmt\"\n    \"io\"\n    \"strings\"\n)\n\nfunc main() {\n    for _, s := range []string{\"\", \"G\", \"GO\"} {\n        var header [2]byte\n        n, err := io.ReadFull(strings.NewReader(s), header[:])\n        fmt.Println(n, err)\n    }\n}\n```\n\n예상 출력(Go 1.27.5 문서 기준): `0 EOF`, `1 unexpected EOF`, `2 <nil>` 순서야. 두 번째 헤더는 일부만 들어왔으니 정상 종료로 넘기면 안 돼.\n\n**리뷰 체크**: 헤더 다음에 본문이 필수라면, 본문을 한 바이트도 못 읽어 받은 `EOF`도 메시지 잘림으로 처리해. 같은 오류라도 프레임의 어디서 읽었는지가 중요해.\n\n[Go 1.27.5 · io.ReadFull](https://pkg.go.dev/io@go1.27.5#ReadFull)\n\n**Kubernetes · 주소를 공개하는 것과 응답할 수 있는 것은 달라**\n\n피어를 먼저 발견해야 기동할 수 있는 워크로드가 있어. Service에 `publishNotReadyAddresses: true`를 주면 EndpointSlice 컨트롤러는 Pod가 아직 Ready가 아니어도 그 엔드포인트의 `ready`를 참으로 표시해. Pod 자체를 준비 상태로 바꾸지는 않아.\n\n```go\n// Kubernetes v1.35.0 컨트롤러의 조건 계산을 옮긴 예시\npublish, podReady, deleting := true, false, false\nserving := podReady\nterminating := deleting\nready := publish || (serving && !terminating)\n// ready=true, serving=false, terminating=false\n```\n\n**리뷰 체크**: 피어 발견용 Service와 일반 요청용 Service를 분리할지 확인해. EndpointSlice를 직접 읽는 코드라면 이 옵션을 켠 Service의 `ready=true`만으로 앱이 요청을 처리할 수 있다고 간주하지 마.\n\n[Kubernetes v1.35.0 · EndpointSlice 조건 계산](https://github.com/kubernetes/kubernetes/blob/v1.35.0/staging/src/k8s.io/endpointslice/utils.go#L33-L46)"
   }
 ]
