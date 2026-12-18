@@ -958,5 +958,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 슬라이스가 겹칠 때는 copy**\n\n한 배열 안에서 원소를 오른쪽으로 한 칸씩 밀고 싶다고 해 보자. 앞에서부터 대입하면 방금 덮어쓴 값을 다시 읽어서 첫 값만 퍼져.\n\n```go\npackage main\n\nimport \"fmt\"\n\nfunc main() {\n\ta := []int{1, 2, 3, 4}\n\tb := []int{1, 2, 3, 4}\n\tn := copy(a[1:], a[:3])\n\tfor i := 0; i < 3; i++ {\n\t\tb[i+1] = b[i]\n\t}\n\tfmt.Println(n, a, b)\n}\n```\n\n명세로 확인한 예상 출력: `3 [1 1 2 3] [1 1 1 1]`. `copy`는 원본과 목적지가 겹쳐도 복사할 수 있어. 복사하는 개수는 두 슬라이스의 **길이** 중 작은 값이야. 목적지의 용량이 커도 길이가 0이면 0개를 복사해.\n\n**리뷰 체크**: 배열 안에서 데이터를 옮기는 루프를 보면 겹치는 테스트를 넣어 봐. 독립된 사본이 필요한 거라면 목적지 배열도 따로 잡아야 해.\n\n[Go 언어 명세 · 슬라이스 복사](https://go.dev/ref/spec#Appending_and_copying_slices)\n\n**Kubernetes · 내 게이트만 지워도 끝은 아니야**\n\nPod가 만들어졌어도 `spec.schedulingGates`에 이름이 하나라도 남으면 스케줄러는 아직 노드 배치를 시도하지 않아. 게이트는 생성할 때 넣고, 같은 Pod에 나중에 다시 추가할 수는 없어. Kubernetes v1.30부터 안정 기능이야.\n\n```go\n// 리컨사일러 의사코드: 사전 검사가 끝난 경우에만.\nif storageReady && hasGate(pod, \"example.com/storage\") {\n    return removeOwnGate(ctx, pod, \"example.com/storage\")\n}\n// example.com/quota가 남았다면 아직 SchedulingGated.\nreturn nil\n```\n\n갱신할 때는 최신 Pod에서 **내 이름만** 지워. 다른 컨트롤러와 동시에 수정해서 충돌하면 다시 읽고 계산해. 마지막 게이트를 제거하는 건 배치를 시도할 수 있게 하는 거지, 노드가 정해졌거나 Pod가 Ready라는 뜻은 아니야.\n\n**리뷰 체크**: `Pending`만 보고 노드부터 늘리기 전에 `spec.schedulingGates`를 열어 봐. 이름이 남아 있으면 그 게이트를 맡은 컨트롤러부터 확인해.\n\n[Kubernetes · Pod Scheduling Readiness](https://kubernetes.io/docs/concepts/scheduling-eviction/pod-scheduling-readiness/) · [v1.37.2 스케줄러 플러그인](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/scheduler/framework/plugins/schedulinggates/scheduling_gates.go)"
+  },
+  {
+    "id": "20261219-0100",
+    "date": "2026-12-19",
+    "time": "01:00",
+    "title": "나누다 만 문자열, 지우다 만 네임스페이스",
+    "summary": "Go의 SplitN은 끝에 원문을 남기고, 로컬 envtest의 Namespace 삭제는 정리 완료를 뜻하지 않아.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · SplitN은 남은 문자열을 버리지 않아**\n\n`n`은 구분자를 몇 번 만날지가 아니라 **결과 조각 수의 상한**이야. `n > 0`이면 마지막 조각에는 아직 안 나눈 문자열이 통째로 들어가. Go 1.24+ 표준 라이브러리 기준이야.\n\n```go\npackage main\n\nimport (\n    \"fmt\"\n    \"strings\"\n)\n\nfunc main() {\n    s := \"dev:redis:blue\"\n    fmt.Printf(\"%q\\n\", strings.SplitN(s, \":\", 2))\n    fmt.Println(len(strings.SplitN(s, \":\", 3)) == 2)\n}\n```\n\n예상 출력은 `[\"dev\" \"redis:blue\"]`, 다음 줄은 `false`야. `SplitN(s, \":\", 2)`의 길이가 2라고 해서 구분자가 딱 한 번 나온 건 아니야.\n\n**리뷰 체크**: 비어 있지 않은 구분자로 정확히 두 필드를 요구하면 최대 세 조각까지 나눠서 검사해. 빈 필드를 허용할지도 따로 정하고.\n\n[Go 표준 라이브러리: strings.SplitN](https://pkg.go.dev/strings#SplitN)\n\n**Kubernetes · envtest에서는 Namespace 삭제를 기다려도 안 끝날 수 있어**\n\nKubernetes 1.31 바이너리를 예로 든 Kubebuilder의 기본 로컬 envtest는 API 서버와 etcd를 띄우지만, 기본 Namespace 컨트롤러는 실행하지 않아. 그래서 Delete 요청이 성공해도 Namespace가 `Terminating`에 머물 수 있어. 다음 테스트에서 같은 이름을 재사용하면 실패해.\n\n```go\n// 통합 테스트 발췌: c는 envtest의 API 클라이언트.\nns := &corev1.Namespace{\n    ObjectMeta: metav1.ObjectMeta{GenerateName: \"reconcile-it-\"},\n}\nif err := c.Create(ctx, ns); err != nil {\n    t.Fatal(err)\n}\n// 이후 픽스처는 서버가 정한 ns.Name에 만들어.\n```\n\n테스트마다 이름을 새로 받아도 이전 객체는 남을 수 있어. 테스트가 만든 객체는 정리 단계에서 직접 삭제하고, 이전 테스트의 객체가 감시 범위에 남지 않는지도 확인해.\n\n**리뷰 체크**: 내 reconciler의 동작은 envtest에서, Namespace가 실제로 회수되는 과정은 기본 컨트롤러가 도는 테스트 클러스터에서 확인해. 대기 시간만 늘려서는 없는 컨트롤러를 대신할 수 없어.\n\n[Kubebuilder: envtest의 Namespace 삭제 제약](https://book.kubebuilder.io/reference/envtest.html#testing-considerations)"
   }
 ]
