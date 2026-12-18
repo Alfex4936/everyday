@@ -922,5 +922,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 헤더를 한 바이트라도 읽었다면**\n\n고정 길이 헤더를 읽을 때는 “다음 메시지가 없음”과 “메시지가 중간에 잘림”을 구분해야 해. `io.ReadFull`은 버퍼를 전부 채울 때까지 읽고, 입력이 모자라면 읽은 바이트 수도 돌려줘.\n\n```go\npackage main\n\nimport (\n    \"fmt\"\n    \"io\"\n    \"strings\"\n)\n\nfunc main() {\n    for _, s := range []string{\"\", \"G\", \"GO\"} {\n        var header [2]byte\n        n, err := io.ReadFull(strings.NewReader(s), header[:])\n        fmt.Println(n, err)\n    }\n}\n```\n\n예상 출력(Go 1.27.5 문서 기준): `0 EOF`, `1 unexpected EOF`, `2 <nil>` 순서야. 두 번째 헤더는 일부만 들어왔으니 정상 종료로 넘기면 안 돼.\n\n**리뷰 체크**: 헤더 다음에 본문이 필수라면, 본문을 한 바이트도 못 읽어 받은 `EOF`도 메시지 잘림으로 처리해. 같은 오류라도 프레임의 어디서 읽었는지가 중요해.\n\n[Go 1.27.5 · io.ReadFull](https://pkg.go.dev/io@go1.27.5#ReadFull)\n\n**Kubernetes · 주소를 공개하는 것과 응답할 수 있는 것은 달라**\n\n피어를 먼저 발견해야 기동할 수 있는 워크로드가 있어. Service에 `publishNotReadyAddresses: true`를 주면 EndpointSlice 컨트롤러는 Pod가 아직 Ready가 아니어도 그 엔드포인트의 `ready`를 참으로 표시해. Pod 자체를 준비 상태로 바꾸지는 않아.\n\n```go\n// Kubernetes v1.35.0 컨트롤러의 조건 계산을 옮긴 예시\npublish, podReady, deleting := true, false, false\nserving := podReady\nterminating := deleting\nready := publish || (serving && !terminating)\n// ready=true, serving=false, terminating=false\n```\n\n**리뷰 체크**: 피어 발견용 Service와 일반 요청용 Service를 분리할지 확인해. EndpointSlice를 직접 읽는 코드라면 이 옵션을 켠 Service의 `ready=true`만으로 앱이 요청을 처리할 수 있다고 간주하지 마.\n\n[Kubernetes v1.35.0 · EndpointSlice 조건 계산](https://github.com/kubernetes/kubernetes/blob/v1.35.0/staging/src/k8s.io/endpointslice/utils.go#L33-L46)"
+  },
+  {
+    "id": "20261218-1300",
+    "date": "2026-12-18",
+    "time": "13:00",
+    "title": "안쪽이라는 말, 기준부터 확인하기",
+    "summary": "Go 경로 검사에는 파일시스템이 없고, Kubernetes 존 분산에는 보이지 않는 0이 생긴다.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · IsLocal은 경로 문자열만 검사한다**\n\n`filepath.IsLocal`은 빈 경로, 절대 경로, 현재 기준 디렉터리 밖으로 벗어나는 상대 경로를 거르는 데 쓸 수 있어. 경로를 해석하러 디스크까지 가는 함수는 아니야.\n\n```go\npackage main\n\nimport (\n    \"fmt\"\n    \"path/filepath\"\n)\n\nfunc main() {\n    fmt.Println(filepath.IsLocal(\"reports/day.txt\"))\n    fmt.Println(filepath.IsLocal(\"\"))\n    // 예상 출력: true, false (한 줄씩)\n}\n```\n\n첫 줄이 `true`라고 해도 `reports`가 심볼릭 링크라면 실제 파일 위치까지 확인한 건 아니야. 작업 디렉터리 안에서만 사용자 파일을 열어야 한다면 문자열 검사와 별개로 `os.OpenRoot`로 연 디렉터리의 `root.Open(name)`을 써. 각각 Go 1.20+, 1.24+야.\n\n**리뷰 체크**: 업로드나 아카이브를 처리할 때 경로 형식 검증과 파일 열기 범위 제한을 서로 다른 테스트로 확인해.\n\n[Go · filepath.IsLocal](https://pkg.go.dev/path/filepath#IsLocal) · [Go · os.Root](https://pkg.go.dev/os#Root)\n\n**Kubernetes · minDomains 미달이면 최솟값은 0이다**\n\n존 A와 B에 같은 앱의 Pod가 이미 하나씩 있어. 적격 존은 둘뿐인데 `minDomains: 3`이면 스케줄러는 두 존 중 최솟값인 1 대신 **0**을 분산 기준으로 써.\n\n```yaml\n# Pod spec 또는 Deployment의 spec.template.spec 아래\ntopologySpreadConstraints:\n  - topologyKey: topology.kubernetes.io/zone\n    whenUnsatisfiable: DoNotSchedule\n    maxSkew: 1\n    minDomains: 3\n    labelSelector:\n      matchLabels:\n        app: checkout\n```\n\n새 Pod에도 `app: checkout`이 있으면 A에 넣을 때 계산은 `2 - 0 = 2`야. B도 같으니 둘 다 거절돼. `minDomains`를 빼면 기준이 1이라 같은 상황에서 이 분산 조건은 통과해. 이 옵션이 존을 새로 만드는 건 아니야. Kubernetes v1.30+ 기준이야.\n\n**리뷰 체크**: 롤아웃 Pod가 Pending이면 노드 CPU부터 늘리기 전에 `FailedScheduling`과 적격 노드의 zone 라벨을 봐. 노드가 여러 대여도 같은 존이면 도메인은 하나야.\n\n[Kubernetes · Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/#spread-constraint-definition)"
   }
 ]
