@@ -1044,5 +1044,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 빈 슬라이스끼리 같아도 JSON은 다를 수 있어**\n\n`slices.Equal`은 길이와 원소를 비교해. `nil` 슬라이스와 만들어 둔 빈 슬라이스는 둘 다 길이가 0이니까 같다고 봐. `reflect.DeepEqual`은 둘을 구분하고, 기본 JSON 인코더도 이 예제에서 `null`과 `[]`로 다르게 내보내.\n\n```go\npackage main\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"reflect\"\n\t\"slices\"\n)\n\nfunc main() {\n\tvar a []string\n\tb := []string{}\n\n\tfmt.Println(slices.Equal(a, b))\n\tfmt.Println(reflect.DeepEqual(a, b))\n\n\tx, _ := json.Marshal(a)\n\ty, _ := json.Marshal(b)\n\tfmt.Printf(\"%s / %s\\n\", x, y)\n}\n```\n\n예상 출력은 `true`, `false`, `null / []` 순서야. `slices.Equal`은 Go 1.21부터 있고, 여기서는 1.26 소스를 확인했어. 예제는 실행하지 않았어.\n\n**리뷰 체크:** 원소가 바뀌었는지를 보려면 `slices.Equal`로 충분할 수 있어. API 계약이 `null`과 `[]`를 구분한다면 응답 JSON을 직접 테스트해.\n\n[Go 1.26 slices.Equal](https://github.com/golang/go/blob/go1.26.0/src/slices/slices.go) · [reflect.DeepEqual 문서](https://pkg.go.dev/reflect#DeepEqual)\n\n**Kubernetes · 롤백 이력 한도는 롤아웃 도중의 개수 제한이 아니야**\n\n`revisionHistoryLimit: 2`인데 예전 ReplicaSet이 세 개 보인다고 바로 장애는 아니야. v1.36의 일반 RollingUpdate 경로는 Deployment가 완료된 경우에 기존 ReplicaSet 정리를 호출해. 새 버전이 계속 뜨지 않는 동안 롤아웃을 여러 번 하면 이력이 한도를 넘을 수 있어.\n\n```go\n// Kubernetes v1.36 일반 RollingUpdate 경로를 줄인 의사코드\nif deploymentComplete(d, d.Status) {\n\treturn cleanupDeployment(ctx, oldRSs, d)\n}\nreturn nil // 아직 롤아웃 도중\n```\n\n**리뷰 체크:** 오래된 ReplicaSet 수만 보지 말고 지금 롤아웃이 끝났는지부터 봐. 이력을 수동으로 지우면 그 리비전으로 돌아가는 경로도 잃을 수 있어.\n\n[Deployment 이력 정리 문서](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#clean-up-policy) · [v1.36 RollingUpdate 정리 경로](https://github.com/kubernetes/kubernetes/blob/v1.36.0/pkg/controller/deployment/rolling.go)"
+  },
+  {
+    "id": "20261220-1300",
+    "date": "2026-12-20",
+    "time": "13:00",
+    "title": "경계에서 달라지는 규칙",
+    "summary": "수백 년 차이를 자르는 Time.Sub와 자기 자신을 찾는 첫 Pod의 배치 예외.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 1,000년 차이를 빼면**\n\n`time.Time`으로 표현할 수 있는 두 시각의 차이가 모두 `time.Duration`에 들어가는 건 아니야. Duration은 int64 나노초라 한쪽으로 약 292년까지만 담을 수 있어.\n\n`Sub`가 범위를 넘으면 에러나 오버플로로 뒤집힌 숫자 대신 가장 큰 값 또는 가장 작은 값을 돌려줘. 아래는 Go 1.26 문서 기준 예상 출력이야.\n\n```go\nold := time.Date(1000, 1, 1, 0, 0, 0, 0, time.UTC)\nnow := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)\n\nfmt.Println(int64(now.Sub(old))) //  9223372036854775807\nfmt.Println(int64(old.Sub(now))) // -9223372036854775808\n```\n\n**리뷰 체크**: 만료 시각이 지났는지만 알고 싶다면 차이를 숫자로 바꾸지 말고 `!now.Before(expiresAt)`로 직접 비교해. 정확한 장기간 차이가 필요하면 Duration을 결과 타입으로 잡지 마.\n\n[Go 1.26 time.Time.Sub](https://pkg.go.dev/time@go1.26.0#Time.Sub)\n\n**Kubernetes · 첫 Pod는 누구 옆에 가야 하지?**\n\n`podAffinity`로 ‘같은 앱의 Pod가 있는 존에만 배치’하라고 하면 첫 Pod부터 막힐 것 같지? 기본 스케줄러는 아직 일치하는 Pod가 없고, 새 Pod가 자기 affinity 조건을 모두 만족하면 예외를 둬.\n\n그래도 후보 노드에 필요한 토폴로지 라벨은 전부 있어야 해. 아래는 v1.36 필터의 핵심을 요약한 의사코드야.\n\n```go\nif !nodeHasAllTopologyLabels {\n    return false\n}\nif allRequiredTermsMatchOnNode {\n    return true\n}\n// 여기서는 Pod affinity 검사만 통과해.\nreturn len(affinityCounts) == 0 && podMatchesItsOwnTerms\n```\n\n**리뷰 체크**: 새 설치에서 첫 Pod만 Pending이면 Pod 템플릿의 라벨과 selector의 namespace 범위부터 대조해. 이 예외가 CPU 부족, taint, anti-affinity까지 풀어 주는 건 아니야.\n\n[Pod affinity의 첫 Pod 예외](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#scheduling-a-group-of-pods-with-inter-pod-affinity-to-themselves) · [v1.36 필터 소스](https://github.com/kubernetes/kubernetes/blob/v1.36.0/pkg/scheduler/framework/plugins/interpodaffinity/filtering.go#L1662-L1709)"
   }
 ]
