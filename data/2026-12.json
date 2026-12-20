@@ -1056,5 +1056,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 1,000년 차이를 빼면**\n\n`time.Time`으로 표현할 수 있는 두 시각의 차이가 모두 `time.Duration`에 들어가는 건 아니야. Duration은 int64 나노초라 한쪽으로 약 292년까지만 담을 수 있어.\n\n`Sub`가 범위를 넘으면 에러나 오버플로로 뒤집힌 숫자 대신 가장 큰 값 또는 가장 작은 값을 돌려줘. 아래는 Go 1.26 문서 기준 예상 출력이야.\n\n```go\nold := time.Date(1000, 1, 1, 0, 0, 0, 0, time.UTC)\nnow := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)\n\nfmt.Println(int64(now.Sub(old))) //  9223372036854775807\nfmt.Println(int64(old.Sub(now))) // -9223372036854775808\n```\n\n**리뷰 체크**: 만료 시각이 지났는지만 알고 싶다면 차이를 숫자로 바꾸지 말고 `!now.Before(expiresAt)`로 직접 비교해. 정확한 장기간 차이가 필요하면 Duration을 결과 타입으로 잡지 마.\n\n[Go 1.26 time.Time.Sub](https://pkg.go.dev/time@go1.26.0#Time.Sub)\n\n**Kubernetes · 첫 Pod는 누구 옆에 가야 하지?**\n\n`podAffinity`로 ‘같은 앱의 Pod가 있는 존에만 배치’하라고 하면 첫 Pod부터 막힐 것 같지? 기본 스케줄러는 아직 일치하는 Pod가 없고, 새 Pod가 자기 affinity 조건을 모두 만족하면 예외를 둬.\n\n그래도 후보 노드에 필요한 토폴로지 라벨은 전부 있어야 해. 아래는 v1.36 필터의 핵심을 요약한 의사코드야.\n\n```go\nif !nodeHasAllTopologyLabels {\n    return false\n}\nif allRequiredTermsMatchOnNode {\n    return true\n}\n// 여기서는 Pod affinity 검사만 통과해.\nreturn len(affinityCounts) == 0 && podMatchesItsOwnTerms\n```\n\n**리뷰 체크**: 새 설치에서 첫 Pod만 Pending이면 Pod 템플릿의 라벨과 selector의 namespace 범위부터 대조해. 이 예외가 CPU 부족, taint, anti-affinity까지 풀어 주는 건 아니야.\n\n[Pod affinity의 첫 Pod 예외](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#scheduling-a-group-of-pods-with-inter-pod-affinity-to-themselves) · [v1.36 필터 소스](https://github.com/kubernetes/kubernetes/blob/v1.36.0/pkg/scheduler/framework/plugins/interpodaffinity/filtering.go#L1662-L1709)"
+  },
+  {
+    "id": "20261220-1700",
+    "date": "2026-12-20",
+    "time": "17:00",
+    "title": "실행 전에 이미 시작된 일",
+    "summary": "Go select에서 고르지 않은 전송의 값이 왜 계산되는지, 컨트롤러는 왜 리더가 되기 전에 이벤트를 받을 수 있는지.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 전송은 건너뛰어도 값은 만든다**\n\n`select`는 분기를 고르기 전에 각 채널 식과 전송할 값을 소스 순서대로 한 번씩 평가해. 채널이 `nil`이라 전송 자체가 불가능해도 `payload()`는 호출돼.\n\n```go\npackage main\n\nimport \"fmt\"\n\nfunc payload() int {\n\tfmt.Println(\"payload\")\n\treturn 42\n}\n\nfunc main() {\n\tvar out chan int // nil: 전송할 수 없음\n\tselect {\n\tcase out <- payload():\n\t\tfmt.Println(\"sent\")\n\tdefault:\n\t\tfmt.Println(\"skipped\")\n\t}\n}\n```\n\n명세대로라면 `payload`, `skipped`가 줄마다 찍혀. 이 예제는 실행하지 않았어.\n\n수신 대입은 달라. `case dst[index()] = <-in:`의 `index()`는 그 수신이 선택되고 난 뒤에만 호출돼.\n\n**리뷰 체크**: 큐가 꽉 차면 작업을 통째로 생략하려는 코드에서 `case out <- encode(job):`를 찾아봐. `default`는 인코딩 비용을 막지 못해. 비용까지 피하려면 먼저 슬롯을 확보하거나 소비자에서 값을 만드는 식으로 구조를 바꿔야 해.\n\n[Go 1.27 명세 · Select statements](https://go.dev/ref/spec#Select_statements)\n\n**Kubernetes · 리더가 되기 전에 watch를 열 수 있다**\n\ncontroller-runtime v0.22.4에서 리더 선출을 켜고 컨트롤러에 `EnableWarmup`을 주면, 아직 리더가 아닌 복제본도 이벤트 소스와 큐를 먼저 준비할 수 있어. 그래도 reconcile 워커는 리더 쪽 `Start`에서 시작해.\n\n```go\n// v0.22.4 설정 발췌. mgr에는 LeaderElection: true 설정.\nleaderOnly, warm := true, true\noptions := controller.Options{\n\tNeedLeaderElection: &leaderOnly,\n\tEnableWarmup:       &warm,\n}\n```\n\n장애 전환 때 새 리더가 캐시를 처음부터 채우는 시간을 줄이는 대신, 대기 복제본에서도 watch와 캐시를 유지하는 비용이 생길 수 있어.\n\n**리뷰 체크**: 리더가 아닌 Pod에 watch 로그가 있다고 중복 reconcile로 판단하지 마. 두 복제본을 띄워 watch 시작, 리더 획득, 첫 reconcile 시각을 각각 비교해 봐.\n\n[controller-runtime v0.22.4 · Warmup 시작 순서](https://github.com/kubernetes-sigs/controller-runtime/blob/v0.22.4/pkg/manager/internal.go#L442-L466) · [컨트롤러 시작 경로](https://github.com/kubernetes-sigs/controller-runtime/blob/v0.22.4/pkg/internal/controller/controller.go#L235-L304)"
   }
 ]
