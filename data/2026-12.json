@@ -1534,5 +1534,17 @@
       "Kubernetes"
     ],
     "body": "**Go · Sscan과 Sscanf는 개행을 다르게 처리해**\n\n정수 두 개를 읽는다고 하자. 입력은 같은데 함수와 포맷만 바꿔도 결과가 달라져.\n\n```go\nvar a, b int\ns := \"7\\n9\"\n\n// import \"fmt\"\nn, err := fmt.Sscan(s, &a, &b)\nfmt.Println(n, err == nil) // 2 true\n\nn, err = fmt.Sscanf(s, \"%d %d\", &a, &b)\nfmt.Println(n, err == nil) // 1 false\n\nn, err = fmt.Sscanf(s, \"%d\\n%d\", &a, &b)\nfmt.Println(n, err == nil) // 2 true\n```\n\nSscan은 개행도 공백으로 읽지만 Sscanf의 일반 공백 자리는 입력 개행과 일치하지 않아. 포맷에 개행을 명시하면 그 경계를 처리해.\n\n**리뷰 체크**: 여러 줄을 읽을 때는 입력 건수와 err를 함께 검사해. 출력은 Go 1.27.5의 명세와 구현을 읽어 확인한 예상이야.\n\n[Go 1.27.5 fmt 문서](https://github.com/golang/go/blob/go1.27.5/src/fmt/doc.go) · [scan 구현](https://github.com/golang/go/blob/go1.27.5/src/fmt/scan.go)\n\n**Kubernetes · ExternalName은 이름만 연결해**\n\n클러스터 외부 API에 짧은 내부 별칭을 붙이는 Service야. 컨트롤러에서 만들 때는 이렇게 설정해.\n\n```go\n// corev1.Service (개념 예제)\nsvc.Spec.Type = corev1.ServiceTypeExternalName\nsvc.Spec.ExternalName = \"api.example.com\"\n// svc 이름: backend, namespace: default\n```\n\nDNS는 backend.default에 해당하는 CNAME을 돌려줘. v1.37.2 kube-proxy도 이 타입을 프록시하지 않아. HTTPS로 별칭에 접속해도 HTTP Host나 TLS 검증 이름은 자동으로 원본 이름이 되지 않아서 인증서 이름 불일치가 발생할 수 있어.\n\n**리뷰 체크**: DNS 조회 성공과 HTTPS 연결 성공은 달라. 실제 요청 이름과 인증서 SAN을 함께 확인해. TLS 검증은 끄지 마. 실제 클러스터 테스트는 하지 않았어.\n\n[Kubernetes v1.37 Service](https://v1-37.docs.kubernetes.io/docs/concepts/services-networking/service/#externalname) · [v1.37.2 proxy 제외 조건](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/proxy/util/utils.go)"
+  },
+  {
+    "id": "20261227-0100",
+    "date": "2026-12-27",
+    "time": "01:00",
+    "title": "허용 범위와 보호 범위는 달라",
+    "summary": "Go의 소수점 이하 초 파싱과 Kubernetes의 비선점 우선순위를 살펴봐.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 초 단위 포맷인데 소수점 이하도 읽혀**\n\n`time.DateTime`에는 소수점 이하 초가 없어. 그래도 Parse는 초 바로 뒤의 점 또는 쉼표와 숫자를 받아들여.\n\n```go\n// import \"time\", \"fmt\"\ns := \"2026-12-27 01:00:00,1234567899\"\nt, err := time.Parse(time.DateTime, s)\nfmt.Println(err == nil)      // true\nfmt.Println(t.Nanosecond())  // 123456789\nfmt.Println(t.Format(time.DateTime))\n// 2026-12-27 01:00:00\n```\n\n9자리를 넘어가는 소수점 이하 초는 나노초 단위에서 잘리고, 같은 레이아웃으로 출력하면 소수점 부분이 사라져.\n\n**리뷰 체크**: 정확히 초 단위 문자열만 허용할 API라면 Parse 성공만 믿지 말고 입력 형식도 검사해. Go 1.27.5 소스 기준 예상 출력이야(실행 미확인).\n\n[Go 1.27.5 Parse 구현](https://github.com/golang/go/blob/go1.27.5/src/time/format.go)\n\n**Kubernetes · PreemptionPolicy Never는 내 Pod를 지키는 옵션이 아니야**\n\n백업 Job을 높은 우선순위로 대기시키되 실행 중인 다른 서비스를 밀어내지 않으려면 비선점 PriorityClass를 사용해.\n\n```go\n// schedulingv1.PriorityClass 설정 예\npc.Value = 10000\npolicy := corev1.PreemptNever\npc.PreemptionPolicy = &policy\n// Job PodTemplate의 priorityClassName에\n// pc.Name을 지정\n```\n\n이 Pod는 낮은 우선순위 Pod보다 앞서 기다리지만, 자리가 없으면 선점하지 않아. 스케줄링 재시도 backoff는 적용돼.\n\n반대로 더 높은 우선순위의 Pod는 이 Pod를 선점할 수 있어. v1.37.2 기본 스케줄러는 선점 요청자의 정책과 피해 후보의 우선순위를 따로 확인해.\n\n**리뷰 체크**: Never를 장애나 퇴거 방지로 착각하지 마. PriorityClass와 실제 노드 리소스 요청량을 함께 확인해. 클러스터 테스트는 하지 않았어.\n\n[Kubernetes 비선점 PriorityClass](https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/#non-preempting-priorityclass) · [v1.37.2 DefaultPreemption](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/scheduler/framework/plugins/defaultpreemption/default_preemption.go)"
   }
 ]
