@@ -1,0 +1,1 @@
+{"id":"20270101-0100","g":"go.bytes.reader_seek_beyond_end_succeeds_read_eof","gc":"bytes.Reader.Seek는 원본 끝을 넘는 양수 위치를 허용하지만 그 위치의 Read는 EOF이므로 오프셋과 길이 범위를 별도 검증한다.","k":"k8s.reflector.watchlist_initial_end_bookmark_commits_temporary_store","kc":"WatchList는 기존 객체의 합성 ADDED를 임시 Store에 받고 초기 종료 annotation이 있는 BOOKMARK 후 기존 Store를 교체하며 일반 bookmark나 일부 이벤트만으로 초기화를 확정하지 않는다."}

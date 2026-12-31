@@ -1,0 +1,14 @@
+[
+  {
+    "id": "20270101-0100",
+    "date": "2027-01-01",
+    "time": "01:00",
+    "title": "이동 성공과 초기화 완료는 다르다",
+    "summary": "Seek의 성공이 읽을 데이터의 존재를 뜻하지 않는 이유와 WatchList의 초기 상태 경계를 알아보자.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 배열 끝을 넘어가도 Seek는 성공할 수 있어**\n\n`bytes.Reader`에서 파일 포맷의 오프셋처럼 특정 위치로 이동한다고 해 보자. 원본 크기가 3바이트인데 10번째 위치로 이동하면 오류가 날까?\n\n```go\npackage main\n\nimport (\n    \"bytes\"\n    \"fmt\"\n    \"io\"\n)\n\nfunc main() {\n    r := bytes.NewReader([]byte(\"abc\"))\n    pos, err := r.Seek(10, io.SeekStart)\n    fmt.Println(pos, err, r.Len(), r.Size())\n\n    b := make([]byte, 1)\n    n, err := r.Read(b)\n    fmt.Println(n, err)\n\n    _, err = r.Seek(-1, io.SeekEnd)\n    if err != nil { panic(err) }\n    n, err = r.Read(b)\n    fmt.Printf(\"%q %v\\n\", b[:n], err)\n}\n// 예상: 10 <nil> 0 3\n//       0 EOF\n//       \"c\" <nil>\n```\n\nGo 1.27.5의 구현은 계산한 위치가 음수면 거절하지만, 원본 끝을 넘는 양수 위치는 허용해. 그 위치에서 `Read`하면 EOF이고, `Size`는 원본 길이 그대로야. 위 출력은 소스를 확인한 예상이고 실행한 결과는 아니야.\n\n**리뷰 체크**: 바이너리 백업의 오프셋을 검증한다면 Seek 성공만 확인하지 마. 읽을 길이까지 원본 범위 안인지 확인하고 실제 읽기 오류도 처리해.\n\n[Go 1.27.5 · bytes.Reader 구현](https://github.com/golang/go/blob/go1.27.5/src/bytes/reader.go) · [Reader.Size 문서](https://pkg.go.dev/bytes@go1.27.5#Reader.Size)\n\n**Kubernetes · WatchList의 초기 ADDED는 새로 생성됐다는 뜻이 아니야**\n\n지원하는 v1.37 서버에서 `sendInitialEvents=true`로 WATCH하면 기존 객체의 초기 상태를 ADDED 이벤트로 받을 수 있어. LIST 결과를 한꺼번에 받는 대신 스트리밍으로 받는 방식이야.\n\nclient-go v0.37.2의 Reflector는 초기 이벤트를 임시 Store에 모아. 일반 BOOKMARK가 아니라 `k8s.io/initial-events-end`가 true인 BOOKMARK를 받은 뒤에야 모은 객체들로 기존 Store를 Replace해. 중간에 연결이 끊기면 불완전한 초기 상태를 확정하지 않아.\n\n```go\n// WatchList 요청 옵션 예시 (client-go)\ninitial := true\nopts := metav1.ListOptions{\n    Watch: true,\n    SendInitialEvents: &initial,\n    AllowWatchBookmarks: true,\n    ResourceVersionMatch:\n        metav1.ResourceVersionMatchNotOlderThan,\n}\n// ResourceVersion은 비워 두어 일관된 읽기 요청.\n// 초기화 소비 루프의 핵심 조건 (의사코드):\n// event.Type == watch.Bookmark &&\n//   annotations[\"k8s.io/initial-events-end\"] == \"true\"\n// 이 경계 이후 임시 Store를 반영.\n```\n\n여기서 NotOlderThan은 필수야. 초기 객체 0개여도 종료 표시가 있어야 빈 초기 상태를 확정할 수 있어. 초기 상태 수신 완료는 개별 Reconcile의 완료와는 별개야. 공식 API와 Reflector 소스를 확인했고 실제 클러스터에서는 실행하지 않았어.\n\n**리뷰 체크**: 초기화 중 ADDED를 외부 DB 생성의 증거로 취급하지 마. 자체 watch 소비기를 만들 때는 초기 이벤트 종료 경계와 오류·스트림 종료를 처리하고, 가능하면 client-go의 기존 Reflector를 사용해.\n\n[Kubernetes v1.37 · Streaming lists](https://v1-37.docs.kubernetes.io/docs/reference/using-api/api-concepts/#streaming-lists) · [client-go v0.37.2 · Reflector](https://github.com/kubernetes/client-go/blob/v0.37.2/tools/cache/reflector.go)"
+  }
+]
