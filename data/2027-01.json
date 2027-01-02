@@ -130,5 +130,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 심화 | 같은 nil인데 JSON이 달라져**\n\n```go\n// encoding/json, fmt를 사용한 예시.\ntype State struct{}\nfunc (s *State) MarshalJSON() ([]byte, error) {\n    if s == nil { return []byte(`\"unknown\"`), nil }\n    return []byte(`\"ready\"`), nil\n}\n\nfunc example() {\n    var p *State\n    for _, v := range []any{p,\n        struct{ S any }{p},\n        struct{ S json.Marshaler }{p},\n    } {\n        b, err := json.Marshal(v)\n        if err != nil { panic(err) }\n        fmt.Println(string(b))\n    }\n}\n```\n\n예상: `null`, `{\"S\":null}`, `{\"S\":\"unknown\"}`.\n\nGo 1.27.5의 encoding/json(v1)은 nil 포인터를 직접 인코딩할 땐 메서드를 건너뛰어. Marshaler 타입 필드는 인터페이스 자체가 nil이 아니라서 nil 수신자의 메서드가 호출돼.\n\n**리뷰 체크**: API의 nil 표현은 필드 타입까지 포함해 테스트하자. upstream 테스트를 읽었고 실행하진 않았어.\n\n[인코더](https://github.com/golang/go/blob/go1.27.5/src/encoding/json/encode.go#L420-L482) · [TestNilMarshal](https://github.com/golang/go/blob/go1.27.5/src/encoding/json/encode_test.go#L819-L874)\n\n**Kubernetes · 중급 | 이미지 pull 재시도의 키는?**\n\nkubelet v1.37.2는 pull 실패 이후 Pod UID와 요청 이미지 문자열을 조합해 백오프를 관리해.\n\n```go\n// 구현을 줄인 의사코드.\nkey := fmt.Sprintf(\"%s_%s\", pod.UID, requestedImage)\nif delayed(key) { return ErrImagePullBackOff }\nif err := pull(); err != nil {\n    backoff.Next(key, now)\n    return err\n}\n```\n\n같은 kubelet에서 두 Pod의 UID가 다르면 동일 이미지도 지연 키가 달라. 같은 Pod의 동일 이미지 문자열은 키를 공유해.\n\n**리뷰 체크**: 새 Pod를 만들기보다 Waiting.Message와 Failed 이벤트로 이미지·인증 문제를 찾아. 소스를 읽었고 클러스터는 실행하지 않았어.\n\n[요청 경로](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/kubelet/images/image_manager.go#L274-L288) · [백오프 구현](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/kubelet/images/image_manager.go#L324-L377)"
+  },
+  {
+    "id": "20270102-2100",
+    "date": "2027-01-02",
+    "time": "21:00",
+    "title": "밀어도 되는 데이터, 건너뛰어도 되는 검사",
+    "summary": "겹친 슬라이스 삽입과 스케줄러 리소스 필터의 무시 범위를 구분해.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 삽입할 값이 같은 슬라이스 안에 있다면?**\n\n여유 용량이 있는 슬라이스의 일부를 중간에 다시 넣어 보자. 뒤 원소를 먼저 밀어내면 삽입하려던 값까지 덮어쓸 수 있어.\n\n```go\na := []int{10, 20, 30, 40, 0, 0}\ns := a[:4]\nfmt.Println(slices.Insert(s, 1, s[2:]...))\n// 예상: [10 30 40 20 30 40]\n\n// 별개 배열에서 직접 구현하면?\nb := []int{10, 20, 30, 40, 0, 0}\nv := b[2:4]\ncopy(b[3:], b[1:4])\ncopy(b[1:3], v)\n// b: [10 30 20 20 30 40]\n```\n\n각 copy는 안전하지만 두 호출 사이에 v의 내용이 변했어. Go 1.27.5의 Insert는 삽입 값과 이동 영역이 겹치면 빈 꼬리에 값을 먼저 옮기고 구간을 회전해. 용량이 부족하면 새 배열을 사용해.\n\n**리뷰 체크**: 삽입은 Insert를 쓰고 반환값을 저장해. 원래 배열 보존까지 필요하면 별도 복사본을 만들어. 태그 구현과 중첩 테스트로 확인한 예상 결과야.\n\n[Insert 구현](https://github.com/golang/go/blob/go1.27.5/src/slices/slices.go#L120-L202) · [TestInsertOverlap](https://github.com/golang/go/blob/go1.27.5/src/slices/slices_test.go#L490-L513)\n\n**Kubernetes · 스케줄러에서 리소스를 무시한다는 뜻**\n\n특별한 가속기를 외부 스케줄러 확장 기능이 관리한다고 해 보자. NodeResourcesFitArgs의 무시 목록은 기본 Filter의 확장 리소스 용량 검사만 건너뛰게 해.\n\n```go\n// v1.37.2 스케줄러 설정 예시\nargs := config.NodeResourcesFitArgs{\n    IgnoredResourceGroups: []string{\"example.com\"},\n}\n// example.com/accelerator: 1 요청\n// 해당 자원이 없는 Node도 이 검사에서는 통과.\n// CPU 부족이라면 여전히 실패.\n```\n\n그룹은 슬래시 앞의 이름과 정확히 매칭해. 무시 목록은 Score 설정도, 실제 자원 할당도 바꾸지 않아.\n\n**리뷰 체크**: 다른 필터나 확장 기능이 실제 수량을 검증하는지 확인해. 무시 설정만으로 장치가 생기지는 않아. 소스 및 공식 설정 문서 기준이고 클러스터 실행은 하지 않았어.\n\n[Filter 구현 v1.37.2](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/scheduler/framework/plugins/noderesources/fit.go#L703-L732) · [설정 문서](https://kubernetes.io/docs/reference/config-api/kube-scheduler-config.v1/#NodeResourcesFitArgs)"
   }
 ]
