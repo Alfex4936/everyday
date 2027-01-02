@@ -154,5 +154,17 @@
       "Kubernetes"
     ],
     "body": "**Go · 숫자 0만 단위 없이 통과하는 이유**\n\nRedis 연결 타임아웃 설정을 문자열로 받는다고 해보자. `time.ParseDuration`은 보통 단위를 요구하지만 부호를 제거한 뒤 정확히 \"0\"만 남으면 예외적으로 성공해.\n\n```go\nfor _, s := range []string{\"0\", \"-0\", \"00\", \"5\", \"5s\", \"1d\"} {\n    d, err := time.ParseDuration(s)\n    fmt.Printf(\"%q: %v, valid=%t\\n\", s, d, err == nil)\n}\n// 예상: \"0\", \"-0\" → 0s, true\n// \"00\", \"5\", \"1d\" → 0s, false\n// \"5s\" → 5s, true\n```\n\n일반적인 숫자 파서와 달리 \"00\"도 거절해. 날짜 단위 d도 지원하지 않아. Go 1.27.5 구현과 테스트를 확인했고, 위 코드는 실행하지 않은 예상 결과야.\n\n**리뷰 체크**: 오류가 있을 때도 반환값이 0이야. 설정 오류가 타임아웃 비활성화로 바뀌지 않도록 err와 허용 범위를 각각 확인해.\n\n[ParseDuration 구현](https://github.com/golang/go/blob/go1.27.5/src/time/format.go) · [원본 테스트](https://github.com/golang/go/blob/go1.27.5/src/time/time_test.go)\n\n**Kubernetes · GET에서 보이는 값이 etcd에 있다는 뜻은 아니야**\n\n가상의 Backup CRD에서 기존 객체의 spec에 없는 retryLimit에 기본값 3을 추가해 보자. API 서버는 etcd에서 읽을 때 저장 버전의 스키마로 빠진 값을 채워 응답할 수 있어. 읽기만으로 그 값이 저장되지는 않아.\n\n```go\n// 설명용 의사코드: 스토리지/서빙 버전 동일, 중간 CR 쓰기 없음\nsetSchemaDefault(\"retryLimit\", 3)\nwaitForSchema()\nget(\"backup-old\").Spec.RetryLimit // 3\n\nsetSchemaDefault(\"retryLimit\", 5)\nwaitForSchema()\nget(\"backup-old\").Spec.RetryLimit // 5 (여전히 미저장)\n```\n\nv1.37.2 통합 테스트도 기존 CR에 쓰지 않고 저장 버전의 기본값을 추가·제거한 후 GET의 필드 유무를 확인해. 이미 명시적으로 저장된 값은 기본값 변경만으로 바뀌지 않아. 테스트 소스를 읽었으며 클러스터에서 실행하지는 않았어.\n\n**리뷰 체크**: CRD 기본값 변경은 기존 CR의 실제 쓰기 마이그레이션과 구분해. 값 고정이 필요하면 의도한 API 갱신을 설계하고, GET 한 번을 영구 저장의 증거로 삼지 마.\n\n[CRD Defaulting 공식 문서](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#defaulting) · [통합 테스트](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/test/integration/defaulting_test.go)"
+  },
+  {
+    "id": "20270103-0500",
+    "date": "2027-01-03",
+    "time": "05:00",
+    "title": "IPv6의 zone과 필터가 만든 Delete",
+    "summary": "Go 주소의 zone이 map 키에 미치는 영향, Kubernetes 필터가 라벨 변경을 Add·Delete로 전달하는 이유.",
+    "tags": [
+      "Go",
+      "Kubernetes"
+    ],
+    "body": "**Go · 같은 IPv6 주소가 다른 map 키일 수 있어**\n\n`fe80::1%eth0`의 % 뒤는 통신 범위를 지정하는 zone이야. netip.Addr는 주소뿐 아니라 zone도 비교해.\n\n```go\n// import: fmt, net/netip\na := netip.MustParseAddr(\"fe80::1%eth0\")\nb := netip.MustParseAddr(\"fe80::1%eth1\")\nseen := map[netip.Addr]bool{a: true, b: true}\n\nfmt.Println(a == b, len(seen)) // false 2\nfmt.Println(a.As16() == b.As16()) // true\nfmt.Println(a.WithZone(\"\") == b.WithZone(\"\")) // true\n```\n\nGo 1.27.5 소스 기준 예상 출력이야. As16은 16바이트 주소만 반환해 zone을 잃어버려. WithZone은 원본을 바꾸지 않아.\n\n**리뷰 체크**: 주소 비트만 집계할 때와 실제 접속 대상을 구분할 때는 키가 달라. 연결 캐시에서는 zone을 함부로 제거하지 마.\n\n[Addr 구현](https://github.com/golang/go/blob/go1.27.5/src/net/netip/netip.go#L25-L58) · [Go 1.27.5 netip](https://pkg.go.dev/net/netip@go1.27.5#Addr)\n\n**Kubernetes · Delete 콜백인데 Pod가 살아 있어**\n\nFilteringResourceEventHandler는 Update 전후의 필터 일치 여부를 비교해. 가상의 Redis Pod에서 managed=true 라벨을 떼면 Pod 삭제 없이도 Delete 콜백이 와.\n\n```go\n// v0.37.2 필터 동작 의사코드\nswitch {\ncase !oldMatch && newMatch:\n    onAdd(newObj, false)\ncase oldMatch && !newMatch:\n    onDelete(oldObj)\ncase oldMatch && newMatch:\n    onUpdate(oldObj, newObj)\n}\n```\n\n일치하지 않던 Pod에 라벨을 붙이면 Add, 둘 다 일치하면 Update야. 둘 다 불일치하면 통지하지 않아. 구현을 읽었고 클러스터에서 실행하지 않았어.\n\n**리뷰 체크**: Delete 콜백이 집합에서 빠졌다는 뜻일 수도 있어. 외부 백업을 지우기 전 현재 객체, UID와 정리 조건을 확인해.\n\n[client-go v0.37.2 · 필터 처리](https://github.com/kubernetes/client-go/blob/v0.37.2/tools/cache/controller.go#L487-L524)"
   }
 ]
